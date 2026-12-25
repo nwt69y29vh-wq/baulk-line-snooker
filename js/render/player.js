@@ -1,0 +1,1064 @@
+/**
+ * player.js: whoever is at the table, seen from outside: a person in shirt,
+ * waistcoat and bow tie who gets down on the shot, plays it and stands up
+ * again. stance.js says how they stand; this file gives them a surface, moves
+ * them and hands them the cue.
+ *
+ * The body is one mesh on 19 bones, bent by the graphics chip; the hands are
+ * the same ones that are seen in first person.
+ */
+import * as THREE from "../../vendor/three.min.js";
+import { BALL, CUE, TABLE } from "../config.js";
+import { brass, setRod, surface } from "./lighting.js";
+import { reliefTexture } from "./textures.js";
+import { ANGLES, Hand, WRIST } from "./hands.js";
+import { BRIDGE, bridgeFor, EASY, GRIP, GRIP_FRAME, GRIP_WRIST, SHIRTS, SKINS, frame, join, through } from "./arms.js";
+import { EDGE, GROUND, HIP, add, blend, bones, idle, len, lerp, rise, solve, sub, unit } from "./stance.js";
+import { Walk } from "./walk.js";
+import data from "./player-data.js";
+
+const { R } = BALL;
+const { railTop } = TABLE;
+const COUNT = data.bones.length;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const mix = (a, b, k) => a + (b - a) * k;
+const smooth = (k) => k * k * (3 - 2 * k);
+const V = (p) => new THREE.Vector3(...p);
+
+/* -------------------------------------------------------------- the mesh */
+
+const unpack = (b64, Type) => new Type(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer);
+
+/** Put points through the bones. */
+function skin(p, joint, weight, m) {
+  const out = new Float32Array(p.length);
+  for (let v = 0; v < p.length / 3; v++) {
+    const [x, y, z] = [p[v * 3], p[v * 3 + 1], p[v * 3 + 2]];
+    for (let i = 0; i < 4; i++) {
+      const w = weight[v * 4 + i];
+      if (!w) continue;
+      const b = joint[v * 4 + i] * 12;
+      for (let r = 0; r < 3; r++) out[v * 3 + r] += (w / 255) * (m[b + r * 4] * x + m[b + r * 4 + 1] * y + m[b + r * 4 + 2] * z + m[b + r * 4 + 3]);
+    }
+  }
+  return out;
+}
+
+/**
+ * Bones alone pinch the cloth where a joint bends far. So the shape is evened
+ * out in each key pose, its own detail is put back on top, and the difference
+ * is kept as a correction to the shape at rest (known as delta mush). `paint`
+ * says how much of it each point takes.
+ */
+function corrections(p, index, joint, weight, paint, poses) {
+  const n = p.length / 3;
+  const near = Array.from({ length: n }, () => new Set());
+  for (let i = 0; i < index.length; i += 3)
+    for (let k = 0; k < 3; k++) {
+      near[index[i + k]].add(index[i + ((k + 1) % 3)]);
+      near[index[i + k]].add(index[i + ((k + 2) % 3)]);
+    }
+  const start = new Uint32Array(n + 1);
+  near.forEach((s, v) => (start[v + 1] = start[v] + s.size));
+  const list = new Uint32Array(start[n]);
+  near.forEach((s, v) => [...s].forEach((w, i) => (list[start[v] + i] = w)));
+  const even = (src) => {
+    let a = Float32Array.from(src);
+    let b = new Float32Array(a.length);
+    for (let t = 0; t < 9; t++) {
+      for (let v = 0; v < n; v++) {
+        const c = start[v + 1] - start[v];
+        for (let k = 0; k < 3; k++) {
+          let s = 0;
+          for (let i = start[v]; i < start[v + 1]; i++) s += a[list[i] * 3 + k];
+          b[v * 3 + k] = c ? (a[v * 3 + k] + s / c) / 2 : a[v * 3 + k];
+        }
+      }
+      [a, b] = [b, a];
+    }
+    return a;
+  };
+  const normals = (q) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(q, 3));
+    g.setIndex(new THREE.BufferAttribute(index, 1));
+    g.computeVertexNormals();
+    return g.attributes.normal.array;
+  };
+  /** A frame at every point of a smoothed shape: normal, and toward a neighbour. */
+  const frames = (q) => {
+    const N = normals(q);
+    return (v) => {
+      const o = v * 3;
+      const e1 = [N[o], N[o + 1], N[o + 2]];
+      const w = list[start[v]] * 3;
+      let t = [q[w] - q[o], q[w + 1] - q[o + 1], q[w + 2] - q[o + 2]];
+      t = unit(add(t, e1, -(t[0] * e1[0] + t[1] * e1[1] + t[2] * e1[2])));
+      return [e1, t, [e1[1] * t[2] - e1[2] * t[1], e1[2] * t[0] - e1[0] * t[2], e1[0] * t[1] - e1[1] * t[0]]];
+    };
+  };
+  const s0 = even(p);
+  const f0 = frames(s0);
+  return poses.map((m) => {
+    const posed = skin(p, joint, weight, m);
+    const s1 = even(posed);
+    const f1 = frames(s1);
+    const out = new Float32Array(p.length);
+    const M = new THREE.Matrix3();
+    const d = new THREE.Vector3();
+    for (let v = 0; v < n; v++) {
+      const o = v * 3;
+      const A = f0(v);
+      const B = f1(v);
+      const e = [p[o] - s0[o], p[o + 1] - s0[o + 1], p[o + 2] - s0[o + 2]];
+      const c = A.map((a) => a[0] * e[0] + a[1] * e[1] + a[2] * e[2]);
+      const want = [0, 1, 2].map((k) => s1[o + k] + B[0][k] * c[0] + B[1][k] * c[1] + B[2][k] * c[2]);
+      // Back through the bones to where the point lies at rest.
+      const q = new Float64Array(9);
+      for (let i = 0; i < 4; i++) {
+        const w = weight[v * 4 + i] / 255;
+        const b = joint[v * 4 + i] * 12;
+        for (let r = 0; r < 3; r++) for (let k = 0; k < 3; k++) q[r * 3 + k] += w * m[b + r * 4 + k];
+      }
+      M.set(...q);
+      if (Math.abs(M.determinant()) < 0.05) continue;
+      d.set(want[0] - posed[o], want[1] - posed[o + 1], want[2] - posed[o + 2]).applyMatrix3(M.invert());
+      // Elbows stay sharper than the rest.
+      let [arm, fore] = [0, 0];
+      for (let i = 0; i < 4; i++) {
+        const name = data.bones[joint[v * 4 + i]];
+        if (name.startsWith("arm")) arm += weight[v * 4 + i] / 255;
+        if (name.startsWith("fore")) fore += weight[v * 4 + i] / 255;
+      }
+      // (On skin the fourth number is the lips.)
+      d.multiplyScalar((paint[v * 4 + 1] ? paint[v * 4 + 3] / 255 : 1) * (1 - 0.65 * Math.min(1, 4 * arm * fore)));
+      if (d.length() > 0.09) d.setLength(0.09);
+      out[o] = d.x;
+      out[o + 1] = d.y;
+      out[o + 2] = d.z;
+    }
+    return out;
+  });
+}
+
+const PARTS = { index: null, joint: null, weight: null, paint: null, poses: null, fix: null };
+const shapes = new Map();
+
+/**
+ * The mesh for one of the people: "you", or one of data.others. The first call
+ * does the work that all of them share.
+ */
+function shapeOf(build, poses = PARTS.poses) {
+  if (!data.others[build]) build = "you";
+  if (shapes.has(build)) return shapes.get(build);
+  const p = Float32Array.from(unpack(data.p, Int16Array), (v) => v * data.unit);
+  if (!PARTS.index) {
+    PARTS.index = unpack(data.index, Uint16Array);
+    PARTS.joint = unpack(data.joints, Uint8Array);
+    PARTS.weight = unpack(data.weights, Uint8Array);
+    PARTS.paint = unpack(data.paint, Uint8Array);
+    PARTS.poses = poses;
+    PARTS.fix = corrections(p, PARTS.index, PARTS.joint, PARTS.weight, PARTS.paint, poses);
+    // The same for everybody.
+    const put = (name, list, size, whole) => (PARTS[name] = new THREE.BufferAttribute(list, size, whole));
+    put("aBase", p.slice(), 3); // where eyes, lips and buttons are painted
+    put("aDown", PARTS.fix[0], 3);
+    put("aUp", PARTS.fix[1], 3);
+    put("aJoint", PARTS.joint, 4);
+    put("aWeight", PARTS.weight, 4, true);
+    put("aData", Float32Array.from(PARTS.paint, (v, i) => (i % 4 === 1 ? v : v / 255)), 4);
+    put("uv", new Float32Array((p.length / 3) * 2), 2);
+    put("tris", PARTS.index, 1);
+  }
+  const { joint, weight, fix } = PARTS;
+  const other = data.others[build];
+  if (other) {
+    const d = unpack(other.d, Int8Array);
+    for (let i = 0; i < p.length; i++) p[i] += d[i] * other.unit;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(p, 3));
+  g.setIndex(PARTS.tris);
+  // Normals are taken in each key pose, then brought back to the rest pose.
+  const normalsIn = (m, off) => {
+    const rest = p.map((v, i) => v + off[i]);
+    const h = new THREE.BufferGeometry();
+    h.setAttribute("position", new THREE.BufferAttribute(skin(rest, joint, weight, m), 3));
+    h.setIndex(g.index);
+    h.computeVertexNormals();
+    const N = h.attributes.normal.array;
+    for (let v = 0; v < N.length / 3; v++) {
+      const o = v * 3;
+      const q = new Float64Array(9);
+      for (let i = 0; i < 4; i++) {
+        const w = weight[v * 4 + i] / 255;
+        const b = joint[v * 4 + i] * 12;
+        for (let r = 0; r < 3; r++) for (let k = 0; k < 3; k++) q[r * 3 + k] += w * m[b + r * 4 + k];
+      }
+      const a = [N[o], N[o + 1], N[o + 2]];
+      const c = unit([0, 1, 2].map((k) => q[k] * a[0] + q[3 + k] * a[1] + q[6 + k] * a[2]));
+      N.set(c, o);
+    }
+    return N;
+  };
+  g.setAttribute("normal", new THREE.BufferAttribute(normalsIn(PARTS.poses[0], fix[0]), 3));
+  g.setAttribute("aStood", new THREE.BufferAttribute(normalsIn(PARTS.poses[1], fix[1]), 3));
+  for (const name of ["aBase", "aDown", "aUp", "aJoint", "aWeight", "aData", "uv"]) g.setAttribute(name, PARTS[name]);
+  shapes.set(build, g);
+  return g;
+}
+
+/* ----------------------------------------------------------- the surface */
+
+const MOVE = {
+  pars: `
+attribute vec4 aJoint, aWeight;
+attribute vec3 aBase, aDown, aUp, aStood;
+uniform vec4 uBone[${COUNT * 3}];
+uniform float uLow;
+varying vec3 vR;`,
+  code: `
+    vec4 r0 = vec4(0.), r1 = vec4(0.), r2 = vec4(0.);
+    for (int i = 0; i < 4; i++) {
+      int k = int(aJoint[i] + .5) * 3;
+      r0 += uBone[k] * aWeight[i];
+      r1 += uBone[k + 1] * aWeight[i];
+      r2 += uBone[k + 2] * aWeight[i];
+    }
+    vec4 rest = vec4(position + mix(aUp, aDown, uLow), 1.);
+    vec3 nn = mix(aStood, normal, uLow);
+    transformed = vec3(dot(r0, rest), dot(r1, rest), dot(r2, rest));
+    objectNormal = vec3(dot(r0.xyz, nn), dot(r1.xyz, nn), dot(r2.xyz, nn));
+    vR = nn;`,
+  // Waistcoat and tie lie on the shirt: a couple of centimetres' head start
+  // keeps the shirt from showing through where the body bends.
+  after: `
+    vO = aBase;
+    if (aData.y > 1.5 && aData.y < 2.5 || aData.y > 5.5) {
+      vec4 front = projectionMatrix * (mvPosition + vec4(0., 0., aData.y > 5.5 ? .05 : .024, 0.));
+      gl_Position.z = front.z / front.w * gl_Position.w;
+    }`,
+};
+
+const f = (v) => v.map((x) => x.toFixed(4)).join(", ");
+/** Tilt a normal by the slope of a texture laid over two directions. */
+const DETAIL = `
+vec3 rough(vec3 N, vec3 a, vec3 b, vec2 g) { return normalize(N - a * g.x - b * g.y); }`;
+/**
+ * One shader for skin, hair and clothes. vO is where a point lies on the body
+ * at rest, so brows, lips, buttons and folds are drawn where a tailor or a
+ * make-up artist would put them. DATA: how open to light, which material,
+ * how much hair.
+ */
+const BODY = `
+  if (uShow < .999 && hash(floor(gl_FragCoord.xy)) > uShow) discard;
+  float mat = floor(DATA.y + .5);
+  float ao = DATA.x;
+  vec3 q = vO;
+  float side = abs(q.y);
+  // The table and the body itself shade what is below the light.
+  float low = smoothstep(-.75, .12, P.z);
+  float lit = mix(.2, 1., low);
+  // Nearer the lamps it is brighter than on the cloth.
+  L *= pow(LAMP_Z / max(LAMP_Z - P.z, .7), 1.3) * 1.12;
+  float m = length(L);
+  vec3 l = L / m;
+  float d = dot(N, l);
+  vec3 wr = abs(normalize(vR));
+  vec2 ua = q.xz, ub = q.yz;
+  if (mat < .5) {
+    /* ---- skin and hair ---- */
+    vec2 fuv = vec2(q.y + q.x * .6, q.z);
+    vec4 t1 = texture2D(uRelief, fuv * 9.);
+    vec4 t2 = texture2D(uRelief, fuv * 40.);
+    vec4 t3 = texture2D(uRelief, fuv * vec2(120., 104.));
+    float near = 1. - smoothstep(.0004, .0022, fwidth(q.z) + fwidth(q.y));
+    float face = smoothstep(.09, .13, q.x);
+    float lips = clamp((1. - DATA.w) * 1.15, 0., 1.);
+    vec3 base = uSkin * (.94 + .12 * (t1.z - .5) + .05 * (t2.z - .5));
+    // Blood nearer the surface: cheeks, nose, ears; cooler round the eyes.
+    float warm = exp(-pow(length((vec3(q.x, side, q.z) - vec3(.128, .05, 1.628)) / vec3(.05, .026, .024)), 2.)) * .8;
+    warm += exp(-pow(length((q - vec3(.17, 0., 1.637)) / vec3(.022, .018, .018)), 2.));
+    warm += smoothstep(.079, .088, side) * .7 * step(q.x, .08);
+    warm *= .7 + .6 * t1.z;
+    base = mix(base, base * vec3(1.08, .8, .76), clamp(warm, 0., 1.) * .62);
+    float socket = exp(-pow(length((vec3(q.x, side, q.z) - vec3(.125, .031, 1.672)) / vec3(.03, .022, .011)), 2.));
+    base = mix(base, base * vec3(.84, .76, .78), socket * .25);
+    // A close shave still shows, dot by dot from near by.
+    float jaw = (1. - smoothstep(1.604, 1.63, q.z)) * smoothstep(.05, .085, q.x) * smoothstep(1.535, 1.555, q.z) * (1. - lips);
+    float lip2 = exp(-pow((q.z - 1.612) / .007, 2.)) * smoothstep(.13, .15, q.x) * (1. - smoothstep(.022, .032, side));
+    float beard = max(jaw, lip2 * .8);
+    base = mix(base, base * vec3(.78, .8, .83), beard * (.42 + near * (smoothstep(.5, .72, t3.z) - .3) * .8));
+    // Lips.
+    base = mix(base, base * vec3(.9, .6, .58), smoothstep(.12, .6, lips) * .7);
+    // Brows: short hairs that lie outward, thickest nearest the nose.
+    float bx = clamp((side - .013) / .042, 0., 1.);
+    float bz = 1.6965 + .0052 * sin(bx * 2.6) - .0045 * bx * bx;
+    float thick = mix(.0047, .0016, bx * bx);
+    vec2 strand = vec2((q.z - bz) * 620. - side * 210., side * 90. + q.z * 120.);
+    float hairs = texture2D(uRelief, strand * vec2(.11, .025)).z;
+    float brow = 1. - smoothstep(.35, 1.35, abs(q.z - bz) / thick + (hairs - .5) * 1.7 * near);
+    brow *= smoothstep(.0105, .017, side) * (1. - smoothstep(.052, .061, side)) * face;
+    base = mix(base, uHair * (.55 + .7 * hairs), brow * .82);
+    // Lashes: a dark edge where the upper lid meets the eye.
+    vec3 ball = vec3(${f([data.eye[0], data.eye[1], data.eye[2]])});
+    float rim = length(vec3(q.x, side, q.z) - ball);
+    base *= 1. - .72 * (1. - smoothstep(.0128, .0158, rim)) * smoothstep(-.002, .003, q.z - ball.z);
+    base *= 1. - .3 * (1. - smoothstep(.0128, .0148, rim)) * smoothstep(.002, -.002, q.z - ball.z);
+    // Hair, in strands that run back from the brow, thinning out at the edge.
+    float st = texture2D(uRelief, vec2(q.x * 3. + q.z * 2., q.y * 26. + q.z * 14.)).z;
+    float s2 = texture2D(uRelief, vec2(q.x * 9. - q.z * 8., q.y * 170. + q.z * 60.)).z;
+    float s3 = texture2D(uRelief, vec2(q.y * 60. + q.x * 50., q.z * 16.)).z;
+    float edge = mix(s3, s2 * .65 + st * .35, smoothstep(1.715, 1.745, q.z));
+    float h = smoothstep(.04, .62, DATA.z + (edge - .5) * .62 * smoothstep(.0, .2, DATA.z));
+    vec3 crop = uHair * (.42 + 1.1 * st * s2 + .35 * s2);
+    base = mix(base, crop, h);
+    // Pores, and fine lines across the brow and beside the eyes.
+    vec3 A = normalize(cross(vec3(0., 0., 1.), N) + 1e-4), B = cross(N, A);
+    float lines = sin(q.z * 900. + t1.z * 9. + side * 20.) * smoothstep(1.705, 1.72, q.z) * (1. - smoothstep(1.738, 1.75, q.z)) * (1. - smoothstep(.025, .045, side)) * face;
+    vec2 g = ((t2.xy - .5) * .1 + (t3.xy - .5) * .17 * near) * (1. - h) + vec2(0., lines * .07 * near);
+    g = mix(g, vec2((s2 - .5) * 1.1, 0.), h);
+    vec3 n = rough(N, A, B, g * (1. - .4 * smoothstep(.3, .8, lips)));
+    d = dot(n, l);
+    vec3 wrap = mix(vec3(.45, .27, .2), vec3(.25), h);
+    vec3 e = clamp((d + wrap) / (1. + wrap), 0., 1.);
+    e = e * sqrt(e) * m * LAMP * mix(.35, 1., SH) + indirect(n, L, .55) * vec3(1.45, 1., .95) + vec3(.075, .056, .048);
+    col = base * e * mix(.35, 1., ao);
+    float F = schlick(dot(n, V), .03);
+    vec3 r = reflect(-V, n);
+    float oil = .75 + .5 * face * exp(-pow(side / .03, 2.)) + .9 * smoothstep(.3, .8, lips);
+    col += F * ao * mix(glint(P, r, .5) * 1.15 * oil * (.6 + .8 * t2.w), glint(P, r, .8) * (.3 + 1.7 * st * s2), h) * LAMP;
+  } else if (mat > 4.5 && mat < 5.5) {
+    /* ---- eyes ---- */
+    vec3 c = vec3(${f([data.eye[0], data.eye[1], data.eye[2]])});
+    c.y *= sign(q.y);
+    vec3 e = normalize(q - c);
+    float a = length(vec2(e.y - sign(q.y) * .03, e.z - uGaze));
+    float ang = atan(e.z - uGaze, e.y - sign(q.y) * .03);
+    vec3 base = mix(vec3(.46, .4, .37), vec3(.6, .57, .55), smoothstep(.75, .4, a));
+    // Iris: a dark ring outside, fibres toward the pupil.
+    float fibre = .7 + .5 * texture2D(uRelief, vec2(ang * 1.6, a * 1.2)).z;
+    vec3 iris = mix(vec3(.16, .12, .075), vec3(.05, .036, .024), smoothstep(.3, .45, a)) * fibre;
+    base = mix(base, iris, 1. - smoothstep(.41, .47, a));
+    base = mix(base, vec3(.006), 1. - smoothstep(.17, .21, a));
+    // The lid throws a shadow on the top of the eye.
+    float lid = smoothstep(.5, .02, e.z);
+    col = base * (m * .5 * max(d + .55, 0.) + .05) * mix(.18, 1., lid) * LAMP;
+    col += glint(P, reflect(-V, N), .06) * .9 * schlick(dot(N, V), .06) * 5.;
+    // Shut: the lid is skin.
+    if (uBlink > .5) col = uSkin * vec3(.86, .74, .7) * (m * max(d * .7 + .3, 0.) * LAMP * .75 + .05) * (1. - .45 * exp(-pow((e.z + .35) / .12, 2.)));
+  } else if (mat < 1.5) {
+    /* ---- cotton ---- */
+    // Broad soft folds, more and sharper of them where the arm bends.
+    float arm = smoothstep(.19, .25, side);
+    // Laid round the trunk and round the arm, so that no fold is torn.
+    vec3 mir = vec3(1., sign(q.y), 1.);
+    vec3 el = q * mir - vec3(${f(data.at.foreL)});
+    vec3 ax = normalize(mix(vec3(${f(unit(sub(data.at.armL, data.at.foreL)))}), -vec3(${f(unit(sub(data.at.handL, data.at.foreL)))}), smoothstep(-.03, .03, el.y)));
+    vec3 e1 = normalize(cross(ax, vec3(1., 0., 0.))), e2 = cross(ax, e1);
+    vec2 uw = mix(vec2(atan(q.y, .03 - q.x) * .1592, q.z * 1.3), vec2(atan(dot(el, e2), dot(el, e1)) * .1592, dot(el, ax) * 2.6), step(.5, arm));
+    vec2 k1 = arm > .5 ? vec2(1., 1.1) : vec2(3., 1.2), k2 = k1 * vec2(2., 2.6);
+    vec4 c1 = texture2D(uRelief, (uw + vec2(0., uw.x * .9)) * k1 + mir.y * .13, 2.);
+    vec4 c2 = texture2D(uRelief, (uw - vec2(0., uw.x * .7)) * k2 + .3, 2.);
+    float x1 = (c1.z - .5) * 3.4, x2 = (c2.z - .5) * 3.4;
+    float r1 = sqrt(x1 * x1 + .5), r2 = sqrt(x2 * x2 + .6);
+    float crook = exp(-pow((side - .37) / .07, 2.)) * arm;
+    vec2 g = -(c1.xy - .5) * x1 / r1 * .62 - (c2.xy - .5) * x2 / r2 * (.24 + .75 * crook);
+    vec4 weave = texture2D(uRelief, uw * vec2(30., 24.));
+    g += (weave.xy - .5) * .1;
+    vec3 T = normalize(cross(vec3(0., 0., 1.), N) + 1e-4), B = cross(N, T);
+    vec3 n = normalize(N + T * g.x + B * g.y);
+    vec3 base = uShirt * (.97 + .05 * (weave.w - .5) - .07 * exp(-r1 * 2.));
+    // The cuff: a double seam a hand's breadth from the wrist.
+    float s = dot(el, ax) + ${len(sub(data.at.handL, data.at.foreL)).toFixed(4)};
+    base *= 1. - arm * (.3 * exp(-pow((s - .056) / .0016, 2.)) + .1 * exp(-pow((s - .05) / .0011, 2.)));
+    // Placket down the front.
+    base *= 1. - .16 * exp(-pow((side - .016) / .0012, 2.)) * step(.05, q.x) * step(side, .1);
+    float t = clamp((dot(n, l) + .42) / 1.42, 0., 1.);
+    col = base * (m * t * sqrt(t) * LAMP * mix(.35, 1., SH) * lit + indirect(n, L, .8) * vec3(1.5, .72, 1.25) + .02) * mix(.5, 1., ao);
+    col += base * pow(1. - max(dot(n, V), 0.), 4.) * L.z * .12;
+  } else {
+    /* ---- waistcoat, trousers, shoes, tie ---- */
+    bool vest = mat < 2.5, wool = mat > 2.5 && mat < 3.5, shoe = mat > 3.5 && mat < 4.5;
+    vec4 c1 = texture2D(uRelief, (wool ? vec2(ub.x + ua.x, ub.y * .42) * 3.2 : vec2(ub.x * 2.2 + ua.x, ub.y * 1.7)) + .17, 1.5);
+    vec4 fine = texture2D(uRelief, vec2(q.y + q.x, q.z) * 30.);
+    bool back = vest && q.x < .012;
+    vec2 g = (c1.xy - .5) * (vest ? (back ? .2 : .42) : wool ? .5 : .0);
+    vec3 T = normalize(cross(vec3(0., 0., 1.), N) + 1e-4), B = cross(N, T);
+    vec3 n = normalize(N + (T * g.x + B * g.y));
+    vec3 base = vest ? (back ? uVest * .8 : uVest) : wool ? vec3(.0135, .0135, .0155) : shoe ? vec3(.006) : vec3(.01, .01, .012);
+    base *= .86 + .28 * fine.z;
+    if (vest && !back) {
+      // Front edge, buttons and welt pockets.
+      base *= 1. - .55 * exp(-pow((q.y - .012) / .0016, 2.)) * step(q.z, 1.145);
+      vec2 b = vec2(q.y + .002, mod(q.z - 1.005, .042) - .021);
+      float on = step(1.005, q.z) * step(q.z, 1.131);
+      float disc = length(b);
+      base = mix(base, vec3(.03), on * (1. - smoothstep(.0058, .0068, disc)));
+      vec2 pk = vec2(abs(side - .098) - .042, q.z - 1.062 - (side - .098) * .16);
+      base *= 1. - .6 * step(pk.x, 0.) * (exp(-pow(pk.y / .0013, 2.)) + .6 * exp(-pow((pk.y - .017) / .001, 2.)));
+    }
+    if (back) base *= 1. - .35 * exp(-pow(q.y / .0014, 2.));
+    if (wool) base *= 1. + .5 * exp(-pow(q.x / .004, 2.)) * smoothstep(.35, .9, wr.y);
+    float t = clamp((dot(n, l) + .25) / 1.25, 0., 1.);
+    float sh = mix(.4, 1., SH) * lit * mix(.4, 1., ao);
+    col = base * (m * t * sqrt(t) * LAMP * sh + indirect(n, L, .8) * 1.4);
+    float F = schlick(dot(n, V), shoe ? .05 : .035);
+    vec3 r = reflect(-V, n);
+    float sheen = shoe ? glint(P, r, .12) * 3.5 : mat > 5.5 ? glint(P, r, .55) * 1.5 : back ? glint(P, r, .8) * .55 : glint(P, r, 1.) * .35;
+    col += F * sheen * sh * LAMP;
+    col += (base * .9 + .0025) * pow(1. - max(dot(n, V), 0.), 3.) * (L.z * .6 + .1) * lit;
+  }`;
+
+/* ------------------------------------------------------------ the person */
+
+export const VESTS = { navy: "#1c2a4a", burgundy: "#4d1622", black: "#191a1e", grey: "#4a4d55", green: "#17382c" };
+export const HAIRS = { dark: "#1d1511", brown: "#4a2f1d", fair: "#8a6237", grey: "#77736d" };
+
+const HOLD = 1.18;
+const ELBOW = 0.335; // from the cue up to the elbow
+/** Room that other builds need between them and the cue, beyond what yours
+ *  does: under the chin, at the throat, round the chest. Metres. */
+const STOUT = { club: [0.008, 0.016, 0.008], pro: [0.002, 0.01, 0.003], deep: [0.004, 0.004, 0.014] };
+/** How the back arm hangs over the cue. */
+const LEAN = 0.09;
+
+/** The same fist as a left hand: mirrored end to end along the stick. */
+const LEFT_FIST = GRIP_FRAME.map((v, i) => (i < 4 ? -v : v));
+
+/** Heights and places along the cue in the frame of the shot; the tip's place
+ *  across the ball is given for a right-handed frame. */
+function line(strike) {
+  const { side, height, elev } = strike;
+  const deep = R * Math.sqrt(Math.max(0, 1 - side * side - height * height));
+  const [ce, se] = [Math.cos(elev), Math.sin(elev)];
+  const z0 = R + R * height * ce + deep * se;
+  return { ce, se, z0, tip: [R * height * se - deep * ce, -R * side, z0], at: (s) => [-ce * s, 0, z0 + se * s] };
+}
+
+const ramp01 = (v) => smooth(clamp(v, 0, 1));
+/** Part of the way from one place of a hand to another, squared up again. */
+function between12(a, b, k) {
+  const m = (r) => {
+    const o = new THREE.Matrix4().set(...r, 0, 0, 0, 1);
+    const flip = o.determinant() < 0 ? -1 : 1;
+    o.scale(new THREE.Vector3(flip, 1, 1));
+    return [new THREE.Quaternion().setFromRotationMatrix(o), flip];
+  };
+  const [[p, flip], [q]] = [m(a), m(b)];
+  return frame(p.slerp(q, k), [3, 7, 11].map((i) => mix(a[i], b[i], k)), flip);
+}
+
+export class Player {
+  constructor() {
+    this.group = new THREE.Group();
+    this.group.visible = false;
+    this.bones = new Float32Array(COUNT * 12);
+    this.show = { value: 1 };
+    this.low = { value: 1 };
+    this.gaze = { value: 0.25 };
+    this.blink = { value: 0 };
+    this.colours = { uSkin: { value: new THREE.Color() }, uHair: { value: new THREE.Color() }, uShirt: { value: new THREE.Color() }, uVest: { value: new THREE.Color() } };
+    this.uBone = { value: Array.from({ length: COUNT * 3 }, () => new THREE.Vector4()) };
+    this.material = surface({
+      key: "person",
+      rods: 1,
+      data: true,
+      pars: `${DETAIL}
+uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink;\nuniform sampler2D uRelief;\nvarying vec3 vR;`,
+      shade: BODY,
+      uniforms: { ...this.colours, uShow: this.show, uLow: this.low, uGaze: this.gaze, uBlink: this.blink, uBone: this.uBone, uRelief: { value: reliefTexture() } },
+      move: MOVE,
+      side: THREE.DoubleSide,
+    });
+    this.bridge = new Hand(1);
+    this.grip = new Hand(1);
+    this.hands = [this.bridge, this.grip];
+    this.wear({ skin: "fair", shirt: "white", vest: "navy", hair: "dark", hand: "right" });
+    this.curl = new Float64Array(ANGLES);
+  }
+
+  /** Make the mesh, in two steps so that no single frame is long. */
+  async dress() {
+    this._make();
+  }
+  _make() {
+    const ideal = this._stance({ side: 0, height: 0, elev: 0.04 }, BRIDGE, 0, () => -1);
+    const out = [new Float32Array(COUNT * 12), new Float32Array(COUNT * 12)];
+    bones(ideal.down, this._reach(ideal, 0, 1), out[0]);
+    bones(ideal.up, this._reach(ideal, 0, 0), out[1]);
+    this.mesh = new THREE.Mesh(shapeOf(this.build, out), this.material);
+    this.mesh.frustumCulled = false;
+    this.mesh.matrixAutoUpdate = false;
+    this.group.add(this.mesh, this.bridge.mesh, this.grip.mesh);
+    this._restStick();
+    this._ground();
+  }
+
+  /** The rest: a long stick with a brass cross that the cue lies in. Its
+   *  cross is one metre across here and scaled to fit under the cue. */
+  _restStick() {
+    const wood = surface({ key: "stick", rods: 1, shade: `float F = schlick(dot(N, V), .045); col = vec3(.21, .115, .05) * (direct(N, L) * LAMP * mix(.5, 1., SH) + indirect(N, L, .8)) + F * glint(P, reflect(-V, N), .06) * 5. * LAMP;` });
+    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.0075, 0.0125, 1, 14).translate(0, -0.5, 0).rotateZ(-Math.PI / 2), wood);
+    const metal = brass();
+    const head = new THREE.Group();
+    for (const a of [1, -1]) {
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, Math.SQRT2 * 2, 10), metal);
+      bar.rotation.x = (a * Math.PI) / 4;
+      head.add(bar);
+    }
+    head.add(new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 10), metal));
+    this.stick = { group: new THREE.Group(), stick, head };
+    this.stick.group.add(stick, head);
+    this.stick.group.visible = false;
+    this.group.add(this.stick.group);
+    this.cube = new THREE.Mesh(new THREE.BoxGeometry(0.021, 0.021, 0.021), surface({ key: "cube", rods: 0, shade: "col = vec3(.035, .16, .34) * (direct(N, L) * LAMP * 1.2 + indirect(N, L, .8));" }));
+    this.cube.visible = false;
+    this.group.add(this.cube);
+  }
+
+  /** Soft dark patches on the carpet, under the feet and the body. */
+  _ground() {
+    const c = document.createElement("canvas");
+    c.width = c.height = 64;
+    const g = c.getContext("2d");
+    const r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    for (const [k, a] of [[0, 0.8], [0.35, 0.6], [0.7, 0.18], [1, 0]]) r.addColorStop(k, `rgba(0,0,6,${a})`);
+    g.fillStyle = r;
+    g.fillRect(0, 0, 64, 64);
+    const m = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false });
+    this.patches = [0.42, 0.42, 1.5].map((w) => {
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(w, w), m);
+      p.renderOrder = -1;
+      p.position.z = -50; // until there is somebody to throw it
+      this.group.add(p);
+      return p;
+    });
+  }
+
+  /** Have somebody ready before they are needed. */
+  expect(o) {
+    if (this.mesh) shapeOf(o.build && o.build !== "you" ? o.build : o.skin === "dark" ? "deep" : "you");
+  }
+
+  /** @param {object} o skin, shirt, vest, hair, hand, build */
+  wear(o) {
+    const c = this.colours;
+    const skin = SKINS[o.skin]?.hex ?? SKINS.tan.hex;
+    c.uSkin.value.set(skin);
+    c.uHair.value.set(HAIRS[o.hair] ?? HAIRS.dark);
+    c.uShirt.value.set(SHIRTS[o.shirt]?.hex ?? SHIRTS.white.hex).multiplyScalar(0.72);
+    c.uVest.value.set(VESTS[o.vest] ?? VESTS.navy);
+    // Dark skin on a face that fits it.
+    this.build = o.build && o.build !== "you" ? o.build : o.skin === "dark" ? "deep" : "you";
+    if (this.mesh) this.mesh.geometry = shapeOf(this.build);
+    this.natural = o.hand === "left" ? -1 : 1;
+    this._hand(this.natural);
+    for (const h of this.hands) {
+      h.material.color.set(skin);
+      h.deep.value = o.skin === "dark" ? 0.8 : o.skin === "brown" ? 0.45 : 0;
+    }
+  }
+  /** Which hand holds the butt: 1 right, -1 left. */
+  _hand(m) {
+    this.mirror = m;
+    this.bridge.flip(m < 0);
+    this.grip.flip(m > 0);
+  }
+
+  /* ------------------------------------------------------- taking a stance */
+
+  _stance(strike, d, floor, inside, sides) {
+    const L = line(strike);
+    const cue = (x) => L.z0 + L.se * (-x / L.ce);
+    const st = { kind: "bridge", L, d, floor, hold: HOLD };
+    const g = L.at(HOLD);
+    st.elbow = [g[0] - 0.05 * L.ce, -Math.sin(LEAN) * ELBOW, g[2] + Math.cos(LEAN) * ELBOW];
+    this._bridge(st, 1);
+    let [chin, throat, girth] = STOUT[this.build] ?? [0, 0, 0];
+    for (let i = 0; i < 4; i++) {
+      const down = solve({ bridge: st.wrist, elbow: st.elbow, cue, inside, sides, hold: HOLD, eyes: d + 0.44, lift: 0.134 + chin, throat, girth, low: 0.26 });
+      // A little more room must not cost a natural stance.
+      if (i && down.strain > st.down.strain + 0.14) break;
+      st.down = down;
+      if (!this.mesh || this.distant || down.strain > 1.1) break;
+      // The outline is only an outline: try the body itself.
+      const [skinny, cloth] = this._poke(st);
+      if (!skinny && !cloth) break;
+      if (skinny) (throat += 0.005), (chin += 0.004);
+      if (cloth) girth += 0.006;
+    }
+    st.up = rise(st.down, inside);
+    return st;
+  }
+
+  /**
+   * Does the cue cut through the body, down on the shot? Tested on the mesh
+   * itself, triangle by triangle.
+   * @returns {boolean[]} through the skin, through the clothes
+   */
+  _poke(st) {
+    const g = this.mesh.geometry.attributes;
+    const [p, off] = [g.position.array, g.aDown.array];
+    const { joint, weight, paint, index } = PARTS;
+    if (!PARTS.near) {
+      // Everything the cue could run into: trunk, neck and jaw, not the arms.
+      const arms = data.bones.map((b) => /^(arm|fore|hand)/.test(b));
+      const near = new Uint8Array(p.length / 3);
+      for (let v = 0; v < near.length; v++) {
+        let arm = 0;
+        for (let i = 0; i < 4; i++) if (arms[joint[v * 4 + i]]) arm += weight[v * 4 + i];
+        near[v] = arm < 60 && paint[v * 4 + 1] < 4 && p[v * 3 + 2] > 0.85 && p[v * 3 + 2] < 1.66 ? 1 : 0;
+      }
+      PARTS.near = [];
+      for (let i = 0; i < index.length; i += 3) if (near[index[i]] && near[index[i + 1]] && near[index[i + 2]]) PARTS.near.push(i);
+      PARTS.verts = Uint32Array.from(near.keys()).filter((v) => near[v]);
+      PARTS.flat = new Float32Array(near.length * 3);
+    }
+    const m = (this.trial ??= new Float32Array(COUNT * 12));
+    bones(st.down, this._reach(st, 0.05, 1, rise(st.down, () => -1)), m);
+    // Look along the cue: every point becomes how far across and how far up.
+    const { ce, se, z0 } = st.L;
+    const { flat } = PARTS;
+    for (const v of PARTS.verts) {
+      const o = v * 3;
+      const [x, y, z] = [p[o] + off[o], p[o + 1] + off[o + 1], p[o + 2] + off[o + 2]];
+      let [X, Y, Z] = [0, 0, 0];
+      for (let i = 0; i < 4; i++) {
+        const w = weight[v * 4 + i] / 255;
+        if (!w) continue;
+        const b = joint[v * 4 + i] * 12;
+        X += w * (m[b] * x + m[b + 1] * y + m[b + 2] * z + m[b + 3]);
+        Y += w * (m[b + 4] * x + m[b + 5] * y + m[b + 6] * z + m[b + 7]);
+        Z += w * (m[b + 8] * x + m[b + 9] * y + m[b + 10] * z + m[b + 11]);
+      }
+      flat[o] = Y;
+      flat[o + 1] = X * se + (Z - z0) * ce;
+      flat[o + 2] = -X * ce + (Z - z0) * se; // distance from the tip
+    }
+    const hit = [false, false];
+    for (const i of PARTS.near) {
+      const [a, b, c] = [index[i] * 3, index[i + 1] * 3, index[i + 2] * 3];
+      if (flat[a + 2] < 0.45) continue;
+      // Does the middle of the cue, or either side of it, fall inside?
+      for (const [u, v] of [[0, 0], [0.007, 0], [-0.007, 0], [0, 0.007]]) {
+        const e = (p1, p2) => (flat[p2] - flat[p1]) * (v - flat[p1 + 1]) - (flat[p2 + 1] - flat[p1 + 1]) * (u - flat[p1]);
+        const [e1, e2, e3] = [e(a, b), e(b, c), e(c, a)];
+        if ((e1 >= 0 && e2 >= 0 && e3 >= 0) || (e1 <= 0 && e2 <= 0 && e3 <= 0)) {
+          hit[paint[index[i] * 4 + 1] ? 1 : 0] = true;
+          break;
+        }
+      }
+    }
+    return hit;
+  }
+
+  /** The same with the rest, for a white that is out of reach. */
+  _rested(strike, inside, sides, balls) {
+    const L = line(strike);
+    const cue = (x) => L.z0 + L.se * (-x / L.ce);
+    const st = { kind: "rest", L, hold: 1.36, d: 0.3, floor: 0 };
+    const g = L.at(st.hold);
+    st.pole = [-0.35, -1, 0.5];
+    const wrist = add(g, [-0.02, -0.09, 0.03]);
+    const cross = [-0.3 * L.ce, 0, 0];
+    let best = null;
+    // Lay it beside the cue, on whichever side is clear of other balls.
+    for (const a of [0.2, 0.28, 0.13, -0.16, -0.26]) {
+      const dir = [-Math.cos(a), Math.sin(a), 0];
+      let block = Math.abs(a - 0.2) * 0.4 + (a < 0 ? 0.3 : 0);
+      for (const b of balls) {
+        const v = [b[0] - cross[0], b[1] - cross[1], 0];
+        const s = v[0] * dir[0] + v[1] * dir[1];
+        const off = Math.abs(v[0] * dir[1] - v[1] * dir[0]);
+        if (s > -0.03 && s < 1 && off < R + 0.02) block += 1;
+        if (Math.hypot(b[0] - cross[0] - dir[0] * 0.92, b[1] - dir[1] * 0.92) < 0.13) block += 1;
+      }
+      if (!best || block < best.block) best = { block, dir };
+    }
+    // The cross fits under the cue; the stick clears the cushion behind it.
+    const mid = L.at(0.3)[2] - 0.0135;
+    let slope = (0.0125 - mid) / 1.45;
+    for (let s = 0.2; s < 1.45; s += 0.05) if (inside(cross[0] + best.dir[0] * s, best.dir[1] * s) < 0.2) slope = Math.max(slope, (railTop + 0.013 - mid) / s);
+    st.shaft = [best.dir[0], best.dir[1], slope];
+    st.head = [cross[0], 0, mid];
+    st.hand = add(st.head, st.shaft, 0.86);
+    const aim = { bridge: add(st.hand, [-0.09, 0.02, 0.05]), wrist, cue, inside, sides, hold: st.hold, eyes: 1.36, lift: 0.27, low: 0.8 };
+    st.down = solve(aim);
+    st.up = rise(st.down, inside);
+    return st;
+  }
+
+  /**
+   * Come to the table for a shot.
+   * @param {object} s { ball, angle, strike, balls, place(at, balls) }; with
+   *   `walk` they come on foot from wherever they are now: see this.route;
+   *   `distant` when no camera will be near, so that rougher will do
+   * @returns {boolean} false when nobody could reach it: draw the cue alone
+   */
+  address(s) {
+    if (!this.mesh) this._make();
+    this.distant = !!s.distant;
+    let best = this._try(s, this.natural);
+    // Out of reach, or only with the arms crossed: good players swap hands.
+    if (best.strain > 0.95) {
+      const other = this._try(s, -this.natural);
+      if (other.strain + 0.12 < best.strain) best = other;
+    }
+    const { st, m, ox, oy, X, Y } = best;
+    const { angle } = s;
+    const [ca, sa] = [Math.cos(angle), Math.sin(angle)];
+    this._hand(m);
+    this.st = st;
+    // From the main camera, somebody at the black end would hide the table.
+    const [hx, hy] = [X(...st.up.hips), Y(...st.up.hips)];
+    this.blocks = hx > TABLE.HL - 0.05 && Math.abs(hy) < TABLE.HW + 0.4;
+    this.world = [ca, -sa * m, 0, ox, sa, ca * m, 0, oy, 0, 0, 1, s.ball.z - R];
+    this.can = st.down.strain < (st.kind === "rest" ? 1.15 : 1.1);
+    this.way = angle;
+    this.place = { X, Y };
+    this.mesh.matrix.set(ca, -sa * m, 0, ox, sa, ca * m, 0, oy, 0, 0, 1, s.ball.z - R, 0, 0, 0, 1);
+    this.mesh.matrixWorldNeedsUpdate = true;
+    this.stick.group.visible = st.kind === "rest";
+    this.angle = angle;
+    this.k = 0;
+    this.look = null;
+    this.dirty = true;
+    this.route = null;
+    if (s.walk && this.can && this.now) {
+      const at = this.now;
+      const local = (x, y) => [ca * (x - ox) + sa * (y - oy), (ca * (y - oy) - sa * (x - ox)) * m, 0];
+      let feet = at.feet.map((p) => [...local(p[0], p[1]).slice(0, 2), p[2]]);
+      let toes = at.toes.map((t) => (t - angle) * m);
+      if (at.m !== m) (feet = feet.reverse()), (toes = toes.reverse());
+      const route = new Walk({ x: at.x, y: at.y, way: at.way, feet, toes }, st.up, { X, Y, local, angle, m });
+      if (route.time) this.route = route;
+    }
+    return this.can;
+  }
+
+  /** Stand somewhere, with no shot to play yet. */
+  post(x, y, way) {
+    if (!this.mesh) this._make();
+    const m = (this._hand(this.natural), this.mirror);
+    const [c, s] = [Math.cos(way), Math.sin(way)];
+    const up = idle();
+    this.st = { kind: "bridge", L: line({ side: 0, height: 0, elev: 0.04 }), d: BRIDGE, floor: 0, hold: HOLD, up, down: up };
+    this.world = [c, -s * m, 0, x, s, c * m, 0, y, 0, 0, 1, 0];
+    this.mesh.matrix.set(...this.world, 0, 0, 0, 1);
+    this.mesh.matrixWorldNeedsUpdate = true;
+    this.place = { X: (a, b) => x + c * a - s * b * m, Y: (a, b) => y + s * a + c * b * m };
+    this.angle = this.way = way;
+    this.now = { x, y, way, m, feet: up.feet.map((p) => [this.place.X(p[0], p[1]), this.place.Y(p[0], p[1]), p[2]]), toes: up.toes.map((a) => way + a * m) };
+    this.stick.group.visible = false;
+    this.blocks = false;
+    this.can = true;
+    this.route = null;
+    this.look = null;
+    this.k = 0;
+    this.dirty = true;
+  }
+
+  /** Work the shot out for one hand: 1 right, -1 left. */
+  _try({ ball, angle, strike, balls, place }, m) {
+    const [ca, sa] = [Math.cos(angle), Math.sin(angle)];
+    const L = line(strike);
+    const ox = ball.x + ca * L.tip[0] - sa * L.tip[1];
+    const oy = ball.y + sa * L.tip[0] + ca * L.tip[1];
+    const X = (x, y) => ox + ca * x - sa * y * m;
+    const Y = (x, y) => oy + sa * x + ca * y * m;
+    const inside = (x, y) => Math.min(EDGE.x - Math.abs(X(x, y)), EDGE.y - Math.abs(Y(x, y)));
+    const local = (px, py) => [ca * (px - ox) + sa * (py - oy), (ca * (py - oy) - sa * (px - ox)) * m, 0];
+    const sides = (x, y) => {
+      const [px, py] = [X(x, y), Y(x, y)];
+      const [cx, cy] = [clamp(px, -EDGE.x, EDGE.x), clamp(py, -EDGE.y, EDGE.y)];
+      const o = 0.14;
+      return [[cx, EDGE.y + o], [cx, -EDGE.y - o], [EDGE.x + o, cy], [-EDGE.x - o, cy]]
+        .map((p) => local(...p))
+        .sort((p, q) => Math.hypot(p[0] - x, p[1] - y) - Math.hypot(q[0] - x, q[1] - y));
+    };
+    const spot = place((d) => ({ x: ox - ca * L.ce * d, y: oy - sa * L.ce * d, z: L.z0 + L.se * d }), ca, sa, balls);
+    let st = this._stance(strike, spot.d, spot.floor, inside, sides);
+    if (st.down.strain > 1) {
+      const others = balls.filter((b, i) => i && b.onTable).map((b) => local(b.x, b.y));
+      const r = this._rested(strike, inside, sides, others);
+      if (r.down.strain < st.down.strain) st = r;
+    }
+    return { st, m, ox, oy, X, Y, strain: st.down.strain };
+  }
+
+  /* --------------------------------------------------------------- hands */
+
+  /** The front hand on its way between the table and the player's side. */
+  _bridge(st, k, side = null) {
+    const { L, d, floor } = st;
+    const pose = bridgeFor(L.at(d)[2] - floor);
+    const g = L.at(d);
+    const under = Math.max(0, pose.height - (g[2] - floor));
+    const down = [g[0], under * 0.9, g[2] + under];
+    const q = new THREE.Quaternion();
+    let at = down;
+    if (k < 1) {
+      q.setFromEuler(new THREE.Euler(0, Math.PI / 2 - 0.25, Math.PI / 2 - 0.2, "ZYX"));
+      const hang = sub(side, through(join(frame(q, [0, 0, 0]), pose.frame), WRIST).toArray());
+      q.slerp(new THREE.Quaternion(), smooth(clamp(k * 1.25, 0, 1)));
+      at = lerp(hang, down, k);
+      at[2] += 0.12 * Math.sin(Math.PI * k) * (1 - k);
+    }
+    const root = join(frame(q, at), pose.frame);
+    st.wrist = through(root, WRIST).toArray();
+    return { root, bend: pose.bend, wrist: st.wrist };
+  }
+
+  /** A fist round a stick. `ax` points along it to the tip, `n` to the elbow. */
+  _fist(at, ax, n, cock, right) {
+    const e = unit(ax);
+    n = unit(add(n, e, -(n[0] * e[0] + n[1] * e[1] + n[2] * e[2])));
+    const [X, Z] = [V(right ? e : e.map((v) => -v)), V(n)];
+    const by = new THREE.Vector3().crossVectors(Z, X);
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, by, Z)).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), right ? cock : -cock));
+    const root = join(frame(q, at), right ? GRIP_FRAME : LEFT_FIST);
+    return { root, wrist: through(root, WRIST).toArray() };
+  }
+
+  /**
+   * Where the hands and the cue are, `k` of the way down on the shot.
+   * @param {object} up     how they stand or walk meanwhile
+   * @param {number} chalk  0..1, both hands at the tip
+   * @returns what bones() needs; the hands' own places are kept in this.hold
+   */
+  _reach(st, pull, k, up = st.up, chalk = 0) {
+    const { L } = st;
+    const e = smooth(clamp(k, 0, 1));
+    const { way, going = 0, swing = 0 } = up;
+    const [c, s] = [Math.cos(way), Math.sin(way)];
+    const turned = ([x, y, z]) => [c * x - s * y, s * x + c * y, z];
+    const beside = (x, y, z) => add(up.hips, turned([x, y, z]));
+    /* the cue: along the shot; upright, its butt on the floor; or carried,
+       clear of the floor, going forward and back with the arm */
+    const dirDown = [L.ce, 0, -L.se];
+    const lean = mix(0.09, 0.02, chalk) + (0.17 - 0.09 * swing) * going;
+    const dirUp = unit(turned([lean, mix(-0.05, 0.03, chalk), 1]));
+    const dir = unit(lerp(dirUp, dirDown, e));
+    const holdUp = mix(mix(0.42, 0.47, chalk), 0.66, going);
+    // The butt stands beside the right foot, never on it.
+    const foot = up.feet[1];
+    const butt = add([foot[0], foot[1], GROUND], turned([mix(0.1, 0.36, chalk), mix(-0.13, 0.06, chalk), 0]));
+    const stand = lerp(add(butt, dirUp, CUE.length + 0.016 - holdUp), add(up.hips, turned([0.12 - 0.11 * swing, -0.27, -0.03])), going);
+    const g = L.at(st.hold + pull);
+    const grip = lerp(stand, g, e);
+    // On the way down it passes outside the leg and the face.
+    const wide = Math.sin(Math.PI * Math.pow(e, 0.8));
+    grip[1] -= 0.17 * wide;
+    grip[2] += 0.07 * wide;
+    const hold = mix(holdUp, st.hold, e);
+    this.cue = { tip: add(grip, dir, hold), dir };
+
+    /* the striking hand: forearm and hand hang from the elbow like two links */
+    const nUp = turned([-0.8, -0.35, -0.35]);
+    let nDown = st.pole ?? [L.se * Math.cos(LEAN), -Math.sin(LEAN), L.ce * Math.cos(LEAN)];
+    let cock = 0;
+    let elbow = st.elbow ?? null;
+    if (!st.pole) {
+      const link = Math.hypot(GRIP_WRIST.x, GRIP_WRIST.z);
+      const rest = Math.atan2(GRIP_WRIST.x, GRIP_WRIST.z);
+      const far = 0.267 + link - 0.003;
+      // The elbow is a hinge until the arm is nearly straight. After that, on a
+      // full follow-through, it goes forward and drops, as a real one does.
+      const on = Math.max(0, -pull - 0.02) * 0.4;
+      const hx = pull - 0.05 + on;
+      const high = Math.min(ELBOW, Math.sqrt(Math.max(0.02, far * far - hx * hx)));
+      if (elbow) elbow = add(elbow, [on, Math.sin(LEAN) * (ELBOW - high), -Math.cos(LEAN) * (ELBOW - high)]);
+      const D = Math.hypot(hx, high);
+      cock = clamp(Math.atan2(hx, high) - Math.acos(clamp((D * D + link * link - 0.267 * 0.267) / (2 * D * link), -1, 1)) - rest, -0.75, 0.75);
+    }
+    const right = this._fist(grip, dir, lerp(nUp, nDown, e), mix(-0.1, cock, e), true);
+    /* the other: on the table, or by the player's side */
+    const hang = beside(0.03 + 0.17 * swing * going, 0.25 - 0.02 * going, -0.06 + 0.035 * Math.abs(swing) * going);
+    let left;
+    if (st.kind === "rest") {
+      // The rest comes up with the hand that holds it.
+      const to = unit(lerp([0, 0, 1], st.shaft.map((v) => -v), e));
+      const at = lerp(add(hang, turned([0.12, 0, 0.05])), st.hand, e);
+      left = this._fist(at, to, lerp(turned([-1, 0, 0]), [-0.2, 0.1, 1], e), -0.85 * e, false);
+      this.rest = { at, to };
+      left.bend = GRIP.bend;
+    } else left = this._bridge(st, e, hang);
+    if (chalk > 0) {
+      // The other hand comes up to the tip and turns the chalk on it.
+      const twist = 0.4 * Math.sin((this.clock ?? 0) * 8.5) * ramp01((chalk - 0.75) * 4);
+      const n = turned([Math.cos(1.9 + twist) * 0.6, Math.sin(1.9 + twist) * 0.6, -0.8]);
+      const there = this._fist(add(this.cue.tip, dir, 0.004), dir, n, 0.2, false);
+      const q = smooth(chalk);
+      left = { root: between12(left.root, there.root, q), bend: left.bend.map((v, i) => mix(v, GRIP.bend[i] * 0.8, q)), wrist: null };
+      left.wrist = through(left.root, WRIST).toArray();
+      this.busyHand = q;
+    } else this.busyHand = 0;
+    this.hold = { left, right, loose: 1 - e, cock };
+    return {
+      wristL: left.wrist,
+      wristR: right.wrist,
+      elbowR: elbow,
+      sure: smooth(clamp((k - 0.75) * 4, 0, 1)),
+      poleL: lerp(turned(lerp([-0.95, 0.3, -0.1], [-0.2, 0.7, -0.8], chalk)), [0.05, 0.75, -0.6], e),
+      poleR: lerp(turned([-0.9, -0.4, -0.3]), st.pole ?? [-0.35, -0.25, 1], e),
+    };
+  }
+
+  /* ---------------------------------------------------------- every frame */
+
+  /**
+   * @param {object|null} w  null when nobody is there, or
+   *   walk   seconds into this.route, or null once they have arrived
+   *   down   0 on their feet, 1 down on the shot
+   *   pull   tip to ball, metres
+   *   chalk  0..1, chalking the cue
+   *   show   0 not there, 1 there: fades between
+   *   watch  a place on the table to look at when standing
+   * @returns {boolean} true if anything moved
+   */
+  update(dt, w) {
+    const on = !!w && w.show > 0 && !!this.st && this.can;
+    const was = this.group.visible;
+    this.group.visible = on;
+    if (!on) {
+      if (was) for (let i = 1; i < 8; i++) setRod(i, null);
+      return was;
+    }
+    const { st } = this;
+    this.clock = (this.clock ?? 0) + dt;
+    const walking = w.walk != null && this.route && w.walk < this.route.time;
+    const base = walking ? this.route.pose(w.walk) : st.up;
+    const chalk = w.chalk ?? 0;
+    // Nobody stands like a post: while on their feet they breathe and shift.
+    let busy = this.dirty || !was || walking || w.down < 0.95 || chalk > 0;
+    this.dirty = false;
+    if (this.k !== w.down || this.pull !== w.pull || this.show.value !== w.show) busy = true;
+    /* the head turns after the ball, not at once */
+    const face = walking ? base.way : base.way * 0.8;
+    const m = this.mirror;
+    const here = [this.place.X(...base.hips), this.place.Y(...base.hips)];
+    let yaw = 0;
+    let nod = 0;
+    if (w.watch) {
+      const a = (Math.atan2(w.watch.y - here[1], w.watch.x - here[0]) - this.way) * m - face;
+      const d = Math.hypot(w.watch.y - here[1], w.watch.x - here[0]);
+      yaw = clamp(Math.atan2(Math.sin(a), Math.cos(a)), -0.95, 0.95) * (1 - 0.6 * chalk);
+      nod = clamp(Math.atan2(0.75, d) - 0.3, -0.1, 0.45);
+    }
+    const now = (this.look ??= [0, 0.1]);
+    const f = 1 - Math.exp(-dt * 3.2);
+    now[0] += (yaw - now[0]) * f;
+    now[1] += (nod - now[1]) * f;
+    this._blink(dt);
+    if (!busy && this.blink.value === this.shut) return false;
+    this.shut = this.blink.value;
+    this.k = w.down;
+    this.pull = w.pull;
+    this.show.value = w.show;
+    const e = smooth(clamp(w.down, 0, 1));
+    const t = this.clock;
+    const still = 1 - (base.going ?? 0);
+    const up = {
+      ...base,
+      hips: add(base.hips, [0, 0.007 * Math.sin(t * 0.7) * still, 0]),
+      back: [base.back[0] + now[0] * 0.25, base.back[1] + 0.008 * Math.sin(t * 1.6) * still, base.back[2] - 0.012 * Math.sin(t * 0.7) * still],
+      look: [face + now[0], 1.45 - now[1], 0],
+    };
+    const pose = blend(up, st.down, e);
+    this.low.value = e;
+    this.gaze.value = mix(-0.02, 0.07, e);
+    this.seen = bones(pose, this._reach(st, w.pull, w.down, up, chalk), this.bones);
+    for (let i = 0; i < COUNT * 3; i++) this.uBone.value[i].fromArray(this.bones, i * 4);
+    // Where they are, in the world, for whoever plans the next walk.
+    const { X, Y } = this.place;
+    this.now = { x: here[0], y: here[1], way: this.way + base.way * m, m, feet: pose.feet.map((p) => [X(p[0], p[1]), Y(p[0], p[1]), p[2]]), toes: pose.toes.map((a) => this.way + a * m) };
+
+    const { left, right, loose, cock } = this.hold;
+    for (let j = 0; j < ANGLES; j++) this.curl[j] = st.kind === "rest" ? left.bend[j] : mix(left.bend[j], EASY[j], loose * (1 - this.busyHand));
+    this.bridge.pose(this.curl, join(this.world, left.root));
+    const open = clamp(Math.abs(cock) * 0.7, 0, 0.4) * (1 - loose);
+    for (let j = 0; j < ANGLES; j++) this.curl[j] = GRIP.bend[j] * (j < 5 ? 1 : 1 - open * (j < 9 ? 0.35 : 1));
+    this.grip.pose(this.curl, join(this.world, right.root));
+    for (const h of this.hands) {
+      h.mesh.visible = w.show > 0.5;
+      h.floor.value = -2;
+    }
+    this.bridge.floor.value = st.floor - 0.03 * loose - loose;
+    if (st.kind === "rest") {
+      const { at, to } = this.rest;
+      const { stick, head } = this.stick;
+      const o = this.out(at);
+      const way = this.out(add(at, to)).sub(o).normalize();
+      head.position.copy(o).addScaledVector(way, 0.86);
+      stick.position.copy(head.position);
+      stick.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), way);
+      stick.scale.set(1.45, 1, 1);
+      head.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), way);
+      head.scale.setScalar(st.head[2]);
+    }
+    this.cube.visible = this.busyHand > 0.5;
+    if (this.cube.visible) {
+      const { tip, dir } = this.cue;
+      this.cube.position.copy(this.out(add(tip, dir, 0.007)));
+      this.cube.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), this.out(add(tip, dir)).sub(this.out(tip)).normalize());
+    }
+    this._shadows(pose, left, right);
+    return true;
+  }
+
+  /** Eyes close for an eighth of a second, every few seconds. */
+  _blink(dt) {
+    this.nextBlink = (this.nextBlink ?? 2) - dt;
+    if (this.nextBlink < -0.13) this.nextBlink = 1.8 + Math.random() * 4.5;
+    this.blink.value = this.nextBlink < 0 ? 1 : 0;
+  }
+
+  /** What the body keeps of the light from the cloth and the carpet. */
+  _shadows(pose, left, right) {
+    const { seen } = this;
+    const p = (v) => this.out(v);
+    const [wl, el, sl] = [left.wrist, seen.elbowL, seen.shoulderL].map(p);
+    const [wr, er, sr] = [right.wrist, seen.elbowR, seen.shoulderR].map(p);
+    const palm = p([left.root[3], left.root[7], left.root[11]]);
+    setRod(1, palm, 0.03, wl, 0.03);
+    setRod(2, wl, 0.036, el, 0.05);
+    setRod(3, el, 0.05, sl, 0.065);
+    setRod(4, p(seen.head).add(new THREE.Vector3(0, 0, 0.06)), 0.085, p(seen.neck), 0.08);
+    setRod(5, p(lerp(seen.shoulderL, seen.shoulderR, 0.5)), 0.15, p(pose.hips), 0.15);
+    setRod(6, wr, 0.036, er, 0.05);
+    setRod(7, er, 0.05, sr, 0.065);
+    const at = [pose.feet[0], pose.feet[1], lerp(pose.hips, seen.chest, 0.4)];
+    at.forEach((q, i) => {
+      const w = p(q);
+      if (i < 2) {
+        const a = this.way + pose.toes[i] * this.mirror;
+        w.x += Math.cos(a) * 0.06;
+        w.y += Math.sin(a) * 0.06;
+      }
+      this.patches[i].position.set(w.x, w.y, GROUND + 0.004 + i * 0.001);
+    });
+  }
+
+  /** A point of the shot's frame, in the world. */
+  out(p) {
+    const w = this.world;
+    return new THREE.Vector3(w[0] * p[0] + w[1] * p[1] + w[3], w[4] * p[0] + w[5] * p[1] + w[7], p[2] + w[11]);
+  }
+
+  /**
+   * Where a camera sees them best: in front, on the side of the cue arm. It
+   * tilts down with them.
+   */
+  framing(portrait, t) {
+    const rest = this.st.kind === "rest";
+    const up = 1 - smooth(clamp(this.k, 0, 1));
+    const far = (portrait ? 1.25 : 1) * (1.06 - 0.06 * Math.min(1, t / 4)) * (1 + 0.18 * up);
+    const at = rest ? [-1.12, 0.05, 0.1] : [-0.62, 0, 0.07];
+    const from = rest ? [1.45, -1.55, 0.4] : [1.35, -1.45, 0.42];
+    // The player may be leaning in from the side.
+    const mid = lerp(this.st.up.hips, [-1.5, 0.1, 0.1], 0.35);
+    const aim = lerp(at, [lerp(at, mid, 0.55)[0], lerp(at, mid, 0.55)[1], 0.36], up);
+    return { eye: this.out(add(at, from, far)), at: this.out(aim) };
+  }
+}

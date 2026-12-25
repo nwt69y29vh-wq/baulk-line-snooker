@@ -1,0 +1,10 @@
+{
+  "name": "baulk-line-snooker",
+  "version": "1.6.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node tests/physics.test.js && node tests/shots.test.js && node tests/rules.test.js",
+    "test:match": "node tests/match.js league 1 1"
+  }
+}

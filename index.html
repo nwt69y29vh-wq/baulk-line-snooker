@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Baulk Line Snooker</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0a100d">
+<meta name="description" content="Snooker with real physics and the full rules.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Baulk Line">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body class="in-menu">
+<canvas id="table" aria-label="Snooker table"></canvas>
+<canvas id="mix" width="2" height="2" aria-hidden="true"></canvas>
+<div id="lens"></div>
+
+<!-- ============================== in play ============================== -->
+<div id="hud" hidden>
+  <nav id="stack" aria-label="Shot controls">
+    <button class="tool" id="t-aim" aria-label="Fine aim" aria-expanded="false" aria-controls="p-aim">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="8.5"/><path d="M16 2.500v8M16 21.500v8M2.500 16h8M21.500 16h8"/><circle cx="16" cy="16" r="1.6" class="dot"/></svg>
+      <span>Aim</span>
+    </button>
+    <button class="tool" id="t-info" aria-label="Frame information" aria-expanded="false" aria-controls="p-info">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12"/><path d="M16 14.500v8" /><circle cx="16" cy="9.800" r="1.700" class="dot"/></svg>
+      <span>Info</span>
+    </button>
+    <button class="tool" id="t-spin" aria-label="Spin" aria-expanded="false" aria-controls="p-spin">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><defs><radialGradient id="g-ball" cx=".38" cy=".3" r=".85"><stop offset="0" stop-color="#fff"/><stop offset=".65" stop-color="#e9e6dc"/><stop offset="1" stop-color="#98958a"/></radialGradient></defs><circle cx="16" cy="16" r="13" fill="url(#g-ball)" stroke="none"/><path d="M16 9.500v13M9.500 16h13" stroke="#0a0f0d" stroke-opacity=".22" stroke-width="1"/><circle id="mini-tip" cx="16" cy="16" r="3.400" fill="#2f7fc4" stroke="#0a0f0d" stroke-width="1"/></svg>
+      <span>Spin</span>
+    </button>
+    <button class="tool" id="t-power" aria-label="Power" aria-expanded="false" aria-controls="p-power">
+      <i id="mini-power"></i><b id="mini-power-n">42</b>
+      <span>Power</span>
+    </button>
+  </nav>
+
+  <!-- 1. fine aim -->
+  <section class="panel" id="p-aim" aria-label="Fine aim" hidden>
+    <header><h2>Fine aim</h2><output id="aim-read">0.00°</output></header>
+    <div class="row">
+      <button class="nudge" id="aim-l" aria-label="Turn left a touch"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+      <canvas id="dial" width="352" height="112" role="slider" tabindex="0" aria-label="Aim dial, drag for tiny changes" aria-valuenow="0"></canvas>
+      <button class="nudge" id="aim-r" aria-label="Turn right a touch"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+    </div>
+    <div class="seg" id="drag-speed" role="radiogroup" aria-label="Speed of dragging on the table">
+      <button data-v="1" role="radio">Normal drag</button><button data-v="0.2" role="radio">Slow</button><button data-v="0.05" role="radio">Very slow</button>
+    </div>
+  </section>
+
+  <!-- 2. information -->
+  <section class="panel" id="p-info" aria-label="Frame information" hidden>
+    <header><h2 id="info-title">Frame</h2></header>
+    <dl id="info-list"></dl>
+  </section>
+
+  <!-- 3. spin -->
+  <section class="panel" id="p-spin" aria-label="Spin" hidden>
+    <header><h2>Spin</h2><output id="spin-read">Centre ball</output></header>
+    <div class="row">
+      <div id="tip-ball" role="slider" tabindex="0" aria-label="Where the cue tip strikes the ball" aria-valuetext="Centre ball">
+        <i class="limit"></i><i class="cross"></i><i id="tip-real"></i><i id="tip"></i>
+      </div>
+      <div id="elev">
+        <output id="elev-read">0°</output>
+        <div id="elev-in" role="slider" tabindex="0" aria-labelledby="elev-l" aria-valuemin="0" aria-valuemax="60" aria-valuenow="0"><i></i></div>
+        <span id="elev-l">Raise cue</span>
+      </div>
+    </div>
+    <button class="plain" id="spin-reset">Centre the tip</button>
+  </section>
+
+  <!-- 4. power -->
+  <section class="panel" id="p-power" aria-label="Power" hidden>
+    <header><h2>Power</h2></header>
+    <div class="row">
+      <div id="meter" role="slider" tabindex="0" aria-label="Shot power" aria-valuemin="0" aria-valuemax="100" aria-valuenow="42"><i id="meter-fill"></i><i class="ticks"></i></div>
+      <div class="col">
+        <output id="power-read">42</output><small id="power-speed">2.0 m/s</small>
+        <button class="nudge" id="pow-up" aria-label="More power"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button class="nudge" id="pow-dn" aria-label="Less power"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+      </div>
+    </div>
+  </section>
+
+  <div id="corner">
+    <button class="tool small" id="b-cam" aria-label="Change camera view">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 9.500h15.500a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2ZM21.500 13.500 29 10v10l-7.500-3.500"/><g id="cam-dots"><circle cx="6" cy="27" r="2"/><circle cx="12" cy="27" r="2"/><circle cx="18" cy="27" r="2"/></g></svg>
+    </button>
+    <button class="tool small" id="b-pause" aria-label="Pause">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M11.500 8v16M20.500 8v16" stroke-width="4"/></svg>
+    </button>
+  </div>
+
+  <div id="nominate" role="radiogroup" aria-label="Choose your ball" hidden></div>
+  <div id="drill" hidden>
+    <button id="d-undo">Undo shot</button><button id="d-edit" aria-pressed="false">Move balls</button><button id="d-add" hidden>Add ball</button><button id="d-layout">Change layout</button>
+  </div>
+
+  <button id="badge" aria-label="Spin" hidden><i></i></button>
+  <div id="bar" role="slider" tabindex="0" aria-label="Shot power" aria-valuemin="0" aria-valuemax="100" aria-valuenow="42"><i></i><b id="bar-n">42</b></div>
+  <button id="strike" aria-label="Play the shot"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="45" class="ring"/><circle cx="50" cy="50" r="45" class="arc" id="strike-arc"/><circle cx="50" cy="50" r="45" class="ticks"/></svg><span>Strike</span></button>
+
+  <div id="board" aria-live="off">
+    <div class="bar">
+      <div class="side" id="s0"><i class="on"></i><span class="who"></span><i class="turn"></i></div>
+      <b class="pts" id="pts0"></b>
+      <div class="frames"><span></span><span></span><span></span></div>
+      <b class="pts" id="pts1"></b>
+      <div class="side right" id="s1"><i class="turn"></i><span class="who"></span><i class="on"></i></div>
+    </div>
+    <div class="strip"><span class="run" id="run0"></span><span id="left"></span><span class="run right" id="run1"></span></div>
+  </div>
+</div>
+
+<div id="call" aria-live="polite"><b></b><span></span></div>
+<div id="note" aria-live="polite"></div>
+
+<!-- after a foul -->
+<div id="sheet" role="dialog" aria-labelledby="sheet-title" hidden>
+  <div><h2 id="sheet-title"></h2><p id="sheet-text"></p></div><div class="acts" id="sheet-acts"></div>
+</div>
+
+<!-- =============================== menus =============================== -->
+<main id="menu" class="screen">
+  <header class="top">
+    <h1><svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><path d="M30 5v38"/><path d="M30 12a12 12 0 0 0 0 24"/><circle cx="30" cy="24" r="4"/></svg><span>Baulk Line</span> <i>Snooker</i></h1>
+    <button id="m-help">How to play</button>
+    <button id="m-settings">Settings</button>
+  </header>
+  <div class="tiles">
+    <button class="tile" id="m-resume" hidden><canvas width="400" height="400"></canvas><b>Resume match</b><span id="m-saved"></span></button>
+    <div id="m-mode" role="radiogroup" aria-label="Game">
+      <button class="tile" data-v="ai" role="radio"><canvas width="400" height="400"></canvas><b>Versus computer</b><span>Club, League or Pro</span></button>
+      <button class="tile" data-v="two" role="radio"><canvas width="400" height="400"></canvas><b>Two players</b><span>Share one screen</span></button>
+      <button class="tile" data-v="practice" role="radio"><canvas width="400" height="400"></canvas><b>Practice</b><span>Set up any shot</span></button>
+    </div>
+  </div>
+  <div class="setup">
+    <div class="opts" data-for="ai">
+      <span id="l-level">Opponent</span>
+      <div class="seg" id="m-level" role="radiogroup" aria-labelledby="l-level"><button data-v="club" role="radio">Club</button><button data-v="league" role="radio">League</button><button data-v="pro" role="radio">Pro</button></div>
+    </div>
+    <div class="opts" data-for="two">
+      <label for="n1">Names</label>
+      <div class="pair"><input id="n1" maxlength="14" autocomplete="off" aria-label="First player"><input id="n2" maxlength="14" autocomplete="off" aria-label="Second player"></div>
+    </div>
+    <div class="opts" data-for="ai two">
+      <span id="l-frames">Best of</span>
+      <div class="seg" id="m-frames" role="radiogroup" aria-labelledby="l-frames"><button data-v="1" role="radio">1</button><button data-v="3" role="radio">3</button><button data-v="5" role="radio">5</button><button data-v="9" role="radio">9</button></div>
+    </div>
+    <div class="opts grow" data-for="practice">
+      <span id="l-layout">Start with</span>
+      <div class="seg" id="m-layout" role="radiogroup" aria-labelledby="l-layout"></div>
+    </div>
+    <button class="go" id="m-start">Break off</button>
+  </div>
+</main>
+
+<div id="pause" class="veil" role="dialog" aria-label="Paused" hidden>
+  <div class="split">
+    <div class="side-menu">
+      <h2>Paused</h2>
+      <button class="go" id="x-resume">Back to the table</button>
+      <button id="x-settings">Settings</button>
+      <button id="x-help">How to play</button>
+      <button id="x-full" hidden>Full screen</button>
+      <button id="x-rerack">Offer a re-rack</button>
+      <button id="x-concede">Concede frame</button>
+      <button id="x-quit">Leave match</button>
+    </div>
+    <section class="facts" id="pause-facts" aria-label="Frame so far"></section>
+  </div>
+</div>
+
+<div id="settings" class="veil sheet" role="dialog" aria-label="Settings" hidden>
+  <header class="top"><h2>Settings</h2><button id="set-reset">Reset page</button><button class="go" id="set-done">Done</button></header>
+  <div class="book"><div class="tabs" id="set-tabs" role="tablist" aria-label="Settings groups"></div><div class="pages" id="set-grid"></div></div>
+</div>
+
+<div id="help" class="veil sheet" role="dialog" aria-label="How to play" hidden>
+  <header class="top"><h2>How to play</h2><button class="go" id="help-done">Got it</button></header>
+  <div class="cols">
+    <p><b>Aim</b>Drag across the table, or tap a ball to face it. For the last hair's breadth, open Aim and turn the dial.</p>
+    <p><b>Lines</b>White runs from the cue ball to the first ball it meets. From there, one line shows where the object ball goes and another where the white goes, each as far as the next thing it meets. Dashes mean the object ball would stop short.</p>
+    <p><b>Spin</b>Put the tip anywhere inside the dashed circle. Below centre screws back, above follows through, left and right carry side. Raise the cue to swerve.</p>
+    <p><b>Power</b>Set it, then press Strike. You can also press any left-hand button and slide, without opening its panel.</p>
+    <p><b>Look</b>Drag up or down to stand up or get down on the shot, and pinch to move closer. The camera button gives overhead and free views.</p>
+    <p><b>Order of play</b>Pot a red, then a colour, then a red. After the last red, take the colours from yellow to black.</p>
+    <p><b>Fouls</b>Four to seven points to the other player, who may play on, take a free ball if snookered, or ask you to play again.</p>
+    <p><b>Stalemate</b>If nobody can make progress, offer a re-rack from the pause menu. Scores are wiped and the same player breaks.</p>
+    <p><b>Waiting</b>Hold a finger on the table to hurry slow balls along, and tap to skip the computer's walk to the table.</p>
+    <p><b>Keyboard</b>Left and right aim, up and down set power, W A S D move the tip, Space strikes, C changes camera, Esc pauses.</p>
+  </div>
+</div>
+
+<div id="over" class="veil soft" role="dialog" aria-labelledby="over-title" hidden>
+  <div class="result">
+    <h2 id="over-title"></h2>
+    <section class="facts" id="over-facts"></section>
+    <div class="acts"><button class="go" id="over-next">Next frame</button><button id="over-menu">Main menu</button></div>
+  </div>
+</div>
+
+<div id="boot"><svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><path d="M30 5v38"/><path d="M30 12a12 12 0 0 0 0 24"/><circle cx="30" cy="24" r="4"/></svg><b>Baulk Line</b><span id="boot-msg">Setting up the table</span><i></i></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
