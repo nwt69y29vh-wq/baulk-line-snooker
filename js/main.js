@@ -34,10 +34,12 @@ function start(people) {
   ui.refresh();
 
   const { rig } = view;
-  addEventListener("resize", () => {
-    view.resize();
-    ui.layoutMargins();
-  });
+  // Turning the phone also moves the space kept clear for its camera, and that
+  // can settle a moment later than the size does.
+  const turned = () => {
+    for (const ms of [0, 250, 1000]) setTimeout(() => ui.layoutMargins(), ms);
+  };
+  addEventListener("resize", turned);
   ui.layoutMargins();
   addEventListener("visibilitychange", () => {
     if (document.hidden) game.save();
@@ -55,6 +57,7 @@ function start(people) {
     requestAnimationFrame(loop);
     const raw = now - last;
     last = now;
+    if (view.fit()) turned();
     // Real time, even on a slow phone: balls must never run in slow motion.
     const dt = Math.min(0.125, Math.max(0, raw / 1000));
     if (rig.menu || game.state === "over") rig.spin = Math.sin(now * 0.00006) * 0.55;

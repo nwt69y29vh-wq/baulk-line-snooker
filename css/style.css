@@ -16,7 +16,7 @@
   --gold:#f6cf4c; --gold2:#e9b92f; --on-gold:#17150e; --teal:#3f9087; --foul:#ff5c47; --tip:#2f7fc4;
   --l:max(14px,env(safe-area-inset-left)); --r:max(14px,env(safe-area-inset-right));
   --t:max(12px,env(safe-area-inset-top)); --b:max(10px,env(safe-area-inset-bottom));
-  --tool:clamp(50px,15.4vh,64px); --gap:clamp(5px,1.7vh,9px);
+  --tool:clamp(50px,15.4vh,64px); --gap:clamp(5px,1.7vh,9px); --strike:clamp(84px,26vh,108px);
   --cond:"Barlow Condensed","Arial Narrow",sans-serif;
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -96,7 +96,7 @@ output{font-family:var(--cond);font-weight:700;font-variant-numeric:tabular-nums
 /* --------------------------------------------------------- right side */
 #corner{position:fixed;right:var(--r);top:var(--t);display:flex;gap:8px;z-index:4}
 #cam-dots circle{fill:#5a665e;stroke:none}#cam-dots .now{fill:var(--gold)}
-#strike{position:fixed;right:calc(var(--r) + 8px);bottom:calc(var(--b) + 10px);width:clamp(84px,26vh,108px);aspect-ratio:1;border-radius:50%;background:linear-gradient(#ffe384,var(--gold) 45%,var(--gold2));color:var(--on-gold);font:800 27px/1 var(--cond);z-index:4;box-shadow:inset 0 2px 0 rgba(255,255,255,.65),inset 0 -4px 8px rgba(120,70,0,.35),0 0 0 11px rgba(6,10,8,.82),0 10px 26px 8px rgba(0,0,0,.5);transition:opacity .25s,transform .12s}
+#strike{position:fixed;right:calc(var(--r) + 8px);bottom:calc(var(--b) + 10px);width:var(--strike);aspect-ratio:1;border-radius:50%;background:linear-gradient(#ffe384,var(--gold) 45%,var(--gold2));color:var(--on-gold);font:800 27px/1 var(--cond);z-index:4;box-shadow:inset 0 2px 0 rgba(255,255,255,.65),inset 0 -4px 8px rgba(120,70,0,.35),0 0 0 11px rgba(6,10,8,.82),0 10px 26px 8px rgba(0,0,0,.5);transition:opacity .25s,transform .12s}
 #strike:active{transform:scale(.95)}
 #strike svg{position:absolute;inset:-12px;width:calc(100% + 24px);height:calc(100% + 24px);transform:rotate(-90deg)}
 #strike circle{stroke-width:5;stroke-linecap:butt}
@@ -110,13 +110,17 @@ output{font-family:var(--cond);font-weight:700;font-variant-numeric:tabular-nums
 #bar b{position:absolute;inset:auto 0 5px;text-align:center;font-size:20px;line-height:1;font-variant-numeric:tabular-nums;text-shadow:0 1px 3px #000,0 0 6px #000}
 #hud[data-meter=ring] #bar{display:none}
 #hud[data-meter=bar] #strike svg{display:none}
-#badge{position:fixed;right:calc(var(--r) + 8px + clamp(84px,26vh,108px) + 22px);bottom:calc(var(--b) + 74px);width:58px;height:58px;border-radius:50%;z-index:4;background:linear-gradient(rgba(10,16,13,.28) 0 0) 50%/1px 56% no-repeat,linear-gradient(rgba(10,16,13,.28) 0 0) 50%/56% 1px no-repeat,radial-gradient(circle at 36% 26%,#fff 0,#f4f1e8 36%,#d5d1c3 68%,#8d897c 100%);box-shadow:0 0 0 4px rgba(6,10,8,.8),0 6px 16px 3px rgba(0,0,0,.45);transition:opacity .25s}
+#badge{position:fixed;right:calc(var(--r) + 8px + var(--strike) + 22px);bottom:calc(var(--b) + 74px);width:58px;height:58px;border-radius:50%;z-index:4;background:linear-gradient(rgba(10,16,13,.28) 0 0) 50%/1px 56% no-repeat,linear-gradient(rgba(10,16,13,.28) 0 0) 50%/56% 1px no-repeat,radial-gradient(circle at 36% 26%,#fff 0,#f4f1e8 36%,#d5d1c3 68%,#8d897c 100%);box-shadow:0 0 0 4px rgba(6,10,8,.8),0 6px 16px 3px rgba(0,0,0,.45);transition:opacity .25s}
 #badge i{position:absolute;width:14px;height:14px;border-radius:50%;translate:-50% -50%;background:radial-gradient(circle at 40% 34%,#7dbcf0,var(--tip) 70%);border:1.5px solid #0f2f4d}
 .waiting :is(#bar,#badge){opacity:0;pointer-events:none}
+/* Overhead, the spin ball would sit on a corner pocket: put it above Strike. */
+@media (orientation:landscape){
+  #hud[data-view=top]:not([data-meter=bar],[data-meter=both]) #badge{right:calc(var(--r) + 8px + var(--strike)/2 - 29px);bottom:calc(var(--b) + var(--strike) + 34px)}
+}
 
 /* --------------------------------------------------------- scoreboard */
 /* Laid out like a television score bar: name, arrow, score, frames. */
-#board{--bar:32px;position:fixed;left:50%;bottom:var(--b);transform:translateX(-50%);width:min(640px,calc(100vw - 272px));z-index:3;background:rgba(6,10,8,.72);border:1px solid rgba(255,255,255,.24);border-radius:5px;padding:4px 4px 0;font:600 17px/1 "Open Sans",system-ui,sans-serif;white-space:nowrap;box-shadow:0 6px 22px rgba(0,0,0,.5)}
+#board{--bar:32px;position:fixed;left:50%;bottom:var(--b);transform:translateX(-50%);width:min(640px,calc(100vw - 2*(var(--r) + var(--strike) + 28px)));z-index:3;background:rgba(6,10,8,.72);border:1px solid rgba(255,255,255,.24);border-radius:5px;padding:4px 4px 0;font:600 17px/1 "Open Sans",system-ui,sans-serif;white-space:nowrap;box-shadow:0 6px 22px rgba(0,0,0,.5)}
 .bar{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto minmax(0,1fr);height:var(--bar);background:linear-gradient(#fbdf6e,#f6cf4c 45%,#eec13b);border-radius:3px;box-shadow:inset 0 0 0 1.5px #ffeb9c;color:#17150e;padding:3px;gap:3px}
 .side{display:flex;align-items:center;gap:8px;padding:0 6px 0 5px;min-width:0}
 .side.right{padding:0 5px 0 6px}
@@ -331,7 +335,7 @@ aside canvas{width:100%;height:100%;display:block}
   .has-side .opt .seg button{padding:4px 7px;font-size:16px}.has-side .opt .seg.swatch{padding:4px;gap:7px;justify-content:flex-start}.has-side .swatch button{width:40px;height:40px;min-height:40px}
   .split{grid-template-columns:minmax(0,262px) minmax(0,1fr);gap:18px}.side-menu button{padding:4px 11px}
   .split .vs{gap:8px}.split .vs b{font-size:34px}.split .vs span{font-size:18px}.split .fact{grid-template-columns:2em minmax(0,1fr) 2em;column-gap:4px}.split .fact span{font-size:14px}
-  #board{left:calc(50% - 38px);width:calc(100vw - 206px);font-size:15px}
+  #board{left:calc(var(--l) + 51px);right:calc(var(--r) + var(--strike) + 28px);width:auto;margin:0 auto;transform:none;font-size:15px}
   .side,.side.right{gap:5px;padding:0 3px}.frames{min-width:0;padding:0 7px;gap:6px}.pts{min-width:42px;font-size:17px}
 }
 @media (max-width:600px){#board{font-size:14px}.who{font-size:13px}.side,.side.right{gap:4px}.on{width:16px;height:16px}.turn{border-width:5px;border-right-width:9px}.right .turn{border-left-width:9px}.frames{min-width:0;padding:0 5px;gap:4px}.pts{min-width:36px;padding:0 4px}}

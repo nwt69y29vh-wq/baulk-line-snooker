@@ -2,7 +2,7 @@
  * sw.js: offline support. Serves from the network when it can, so updates
  * arrive straight away, and from the cache when it cannot.
  */
-const CACHE = "baulk-line-v7";
+const CACHE = "baulk-line-v8";
 const FILES = [
   "./",
   "index.html",
@@ -65,7 +65,7 @@ const FILES = [
 ];
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (e) => {
@@ -80,7 +80,9 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET" || new URL(e.request.url).origin !== location.origin) return;
   e.respondWith(
-    fetch(e.request)
+    // Ask the site itself, not the browser's own store, so that an update
+    // arrives whole rather than some files now and some later.
+    (e.request.mode === "navigate" ? fetch(e.request) : fetch(e.request.url, { cache: "no-cache" }))
       .then((r) => {
         if (r.ok) {
           const copy = r.clone();

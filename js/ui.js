@@ -361,6 +361,7 @@ export class UI {
   }
   paintView() {
     const i = VIEWS.indexOf(this.view.rig.view);
+    $("hud").dataset.view = VIEWS[i];
     [...$("cam-dots").children].forEach((c, k) => c.setAttribute("class", k === i ? "now" : ""));
     this.layoutMargins();
   }
@@ -370,9 +371,16 @@ export class UI {
     // Overhead, the table fills whatever the bars and buttons leave free.
     const bar = $("board").offsetHeight + 14;
     const drill = this.game.practice ? 56 : 8;
+    // What the phone keeps clear for its camera and home bar, on top of the
+    // least the controls stand in from each edge.
+    const more = (id, side, least) => Math.max(0, (parseFloat(getComputedStyle($(id))[side]) || 0) - least);
+    const left = more("stack", "left", 14);
+    const right = more("corner", "right", 14);
+    const top = more("corner", "top", 12);
+    const bottom = more("board", "bottom", 10);
     this.view.rig.margins = tall
-      ? { left: 74, right: 8, top: this.game.practice ? 112 : 64, bottom: Math.max(162, bar + 112) }
-      : { left: 86, right: 122, top: drill, bottom: Math.max(58, bar) };
+      ? { left: 74 + left, right: 8 + right, top: (this.game.practice ? 112 : 64) + top, bottom: Math.max(162, bar + 112) + bottom }
+      : { left: 86 + left, right: 122 + right, top: drill + top, bottom: Math.max(58, bar) + bottom };
     this.view.dirty = true;
   }
 

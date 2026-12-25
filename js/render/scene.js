@@ -266,6 +266,18 @@ export class View {
     this.dirty = true;
   }
 
+  /**
+   * Keep the picture the shape of the screen. A phone can say "resized" while
+   * it is still turning and then say nothing more, so the page is measured
+   * before every frame. True if the shape has changed.
+   */
+  fit() {
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    if (!w || !h || (w === this.w && h === this.h)) return false;
+    this.resize();
+    return true;
+  }
+
   setQuality(q) {
     const dpr = window.devicePixelRatio || 1;
     this.maxScale = Math.min(dpr, q === "high" ? 2.5 : q === "low" ? 1.25 : 2);
