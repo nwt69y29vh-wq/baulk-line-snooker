@@ -944,6 +944,7 @@ export class Game {
     }
     if (this.plan) {
       const until = performance.now() + 9;
+      if (this.thinkTime > 3.5) this.ai.late = true;
       do {
         const r = this.plan.next();
         if (r.done) {

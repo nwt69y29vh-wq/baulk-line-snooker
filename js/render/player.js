@@ -9,13 +9,14 @@
  */
 import * as THREE from "../../vendor/three.min.js";
 import { BALL, CUE, TABLE } from "../config.js";
-import { brass, setRod, surface } from "./lighting.js";
+import { setRod, surface } from "./lighting.js";
 import { reliefTexture } from "./textures.js";
 import { ANGLES, Hand, WRIST } from "./hands.js";
 import { BRIDGE, bridgeFor, GRIP, GRIP_FRAME, GRIP_WRIST, HANG, SHIRTS, SKINS, frame, join, through } from "./arms.js";
 import { EDGE, GROUND, HIP, add, blend, bones, idle, len, lerp, rise, solve, sub, unit } from "./stance.js";
 import { Walk } from "./walk.js";
 import { Hair } from "./hair.js";
+import { Rest, RESTS, SETS, chooseRest } from "./rest.js";
 import data from "./player-data.js";
 
 const { R } = BALL;
@@ -499,27 +500,18 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     this.mesh.add(this.hair.mesh);
     this.hair.cut(this.build);
     this.group.add(this.mesh, this.bridge.mesh, this.grip.mesh);
-    this._restStick();
+    this._things();
     this._ground();
   }
 
-  /** The rest: a long stick with a brass cross that the cue lies in. Its
-   *  cross is one metre across here and scaled to fit under the cue. */
-  _restStick() {
-    const wood = surface({ key: "stick", rods: 1, shade: `float F = schlick(dot(N, V), .045); col = vec3(.21, .115, .05) * (direct(N, L) * LAMP * mix(.5, 1., SH) + indirect(N, L, .8)) + F * glint(P, reflect(-V, N), .06) * 5. * LAMP;` });
-    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.0075, 0.0125, 1, 14).translate(0, -0.5, 0).rotateZ(-Math.PI / 2), wood);
-    const metal = brass();
-    const head = new THREE.Group();
-    for (const a of [1, -1]) {
-      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, Math.SQRT2 * 2, 10), metal);
-      bar.rotation.x = (a * Math.PI) / 4;
-      head.add(bar);
-    }
-    head.add(new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 10), metal));
-    this.stick = { group: new THREE.Group(), stick, head };
-    this.stick.group.add(stick, head);
-    this.stick.group.visible = false;
+  /** What the hands may hold besides the cue: a rest, an extension, chalk. */
+  _things() {
+    this.stick = new Rest();
     this.group.add(this.stick.group);
+    // The extension: a black tube that goes on the end of the cue.
+    this.longer = new THREE.Mesh(new THREE.CylinderGeometry(0.0143, 0.0147, 1, 16).rotateZ(-Math.PI / 2), surface({ key: "tube", rods: 0, shade: "col = vec3(.014, .014, .016) * (direct(N, L) * LAMP + indirect(N, L, .8)) + schlick(dot(N, V), .05) * glint(P, reflect(-V, N), .12) * 2. * LAMP;" }));
+    this.longer.visible = false;
+    this.group.add(this.longer);
     this.cube = new THREE.Mesh(new THREE.BoxGeometry(0.021, 0.021, 0.021), surface({ key: "cube", rods: 0, shade: "col = vec3(.035, .16, .34) * (direct(N, L) * LAMP * 1.2 + indirect(N, L, .8));" }));
     this.cube.visible = false;
     this.group.add(this.cube);
@@ -665,38 +657,29 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     return hit;
   }
 
-  /** The same with the rest, for a white that is out of reach. */
-  _rested(strike, inside, sides, balls) {
+  /** The same with a rest, for a white that is out of reach; `set` 1 or 2 when
+   *  that is not enough either: a longer rest, and more on the back of the cue. */
+  _rested(strike, inside, sides, balls, set = 0) {
+    const { stick, more } = SETS[set];
     const L = line(strike);
     const cue = (x) => L.z0 + L.se * (-x / L.ce);
-    const st = { kind: "rest", L, hold: 1.36, d: 0.3, floor: 0 };
+    const st = { kind: "rest", L, more, hold: 1.36 + more * 0.95, d: 0.3, floor: 0, length: stick };
     const g = L.at(st.hold);
-    st.pole = [-0.35, -1, 0.5];
+    // The arm swings out to the side, elbow level with the hand.
+    st.pole = [-0.35, -1, 0.35];
     const wrist = add(g, [-0.02, -0.09, 0.03]);
-    const cross = [-0.3 * L.ce, 0, 0];
-    let best = null;
-    // Lay it beside the cue, on whichever side is clear of other balls.
-    for (const a of [0.2, 0.28, 0.13, -0.16, -0.26]) {
-      const dir = [-Math.cos(a), Math.sin(a), 0];
-      let block = Math.abs(a - 0.2) * 0.4 + (a < 0 ? 0.3 : 0);
-      for (const b of balls) {
-        const v = [b[0] - cross[0], b[1] - cross[1], 0];
-        const s = v[0] * dir[0] + v[1] * dir[1];
-        const off = Math.abs(v[0] * dir[1] - v[1] * dir[0]);
-        if (s > -0.03 && s < 1 && off < R + 0.02) block += 1;
-        if (Math.hypot(b[0] - cross[0] - dir[0] * 0.92, b[1] - dir[1] * 0.92) < 0.13) block += 1;
-      }
-      if (!best || block < best.block) best = { block, dir };
-    }
-    // The cross fits under the cue; the stick clears the cushion behind it.
-    const mid = L.at(0.3)[2] - 0.0135;
-    let slope = (0.0125 - mid) / 1.45;
-    for (let s = 0.2; s < 1.45; s += 0.05) if (inside(cross[0] + best.dir[0] * s, best.dir[1] * s) < 0.2) slope = Math.max(slope, (railTop + 0.013 - mid) / s);
-    st.shaft = [best.dir[0], best.dir[1], slope];
-    st.head = [cross[0], 0, mid];
-    st.hand = add(st.head, st.shaft, 0.86);
-    const aim = { bridge: add(st.hand, [-0.09, 0.02, 0.05]), wrist, cue, inside, sides, hold: st.hold, eyes: 1.36, lift: 0.27, low: 0.8 };
-    st.down = solve(aim);
+    const r = chooseRest((s) => L.at(s)[2], balls, L.ce);
+    const { at } = RESTS[r.kind];
+    st.rest = r.kind;
+    st.joint = add(r.base, [0, 0, at + r.lift]);
+    // The stick lies on the cloth, or over the cushion if that is in the way.
+    let slope = (0.0135 - st.joint[2]) / st.length;
+    for (let s = 0.2; s < st.length; s += 0.05) if (inside(r.base[0] + r.dir[0] * s, r.base[1] + r.dir[1] * s) < 0.2) slope = Math.max(slope, (railTop + 0.0135 - st.joint[2]) / s);
+    st.shaft = unit([r.dir[0], r.dir[1], slope]);
+    // The hand holds it down, an easy reach in front of the shoulder.
+    st.along = clamp(st.hold - 0.46 + r.base[0], 0.7, st.length - 0.12);
+    st.hand = add(st.joint, st.shaft, st.along);
+    st.down = solve({ bridge: add(st.hand, [-0.085, 0.015, 0.055]), wrist, cue, inside, sides, hold: st.hold, eyes: st.hold, lift: 0.27, low: 0.8 });
     st.up = rise(st.down, inside);
     return st;
   }
@@ -795,6 +778,10 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
       const others = balls.filter((b, i) => i && b.onTable).map((b) => local(b.x, b.y));
       const r = this._rested(strike, inside, sides, others);
       if (r.down.strain < st.down.strain) st = r;
+      for (let set = 1; set < SETS.length && st.down.strain > 1.05; set++) {
+        const far = this._rested(strike, inside, sides, others, set);
+        if (far.down.strain < st.down.strain - 0.05) st = far;
+      }
     }
     return { st, m, ox, oy, X, Y, strain: st.down.strain };
   }
@@ -890,10 +877,12 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     let left;
     if (st.kind === "rest") {
       // The rest comes up with the hand that holds it.
-      const to = unit(lerp([0, 0, 1], st.shaft.map((v) => -v), e));
-      const at = lerp(add(hang, turned([0.12, 0, 0.05])), st.hand, e);
-      left = this._fist(at, to, lerp(turned([-1, 0, 0]), [-0.2, 0.1, 1], e), -0.85 * e, false);
-      this.rest = { at, to };
+      // Carried at a slope beside the leg, then laid on the table ahead.
+      const to = unit(lerp(unit(turned([mix(0.06, 0.4, going), 0.1, 1])), st.shaft.map((v) => -v), e));
+      const at = lerp(add(up.hips, turned([0.13 + 0.05 * swing * going, 0.27, 0.05])), st.hand, e);
+      at[2] += 0.16 * Math.sin(Math.PI * e) * (1 - e);
+      left = this._fist(at, to, lerp(turned([-1, 0.1, -0.15]), [-0.55, 0.12, 1], e), -0.6 * e, false);
+      this.rest = { at, to, s: mix(0.8, st.along, e) };
       left.bend = GRIP.bend;
     } else left = this._bridge(st, e, hang);
     if (chalk > 0) {
@@ -998,16 +987,17 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     }
     this.bridge.floor.value = st.floor - 0.03 * loose - loose;
     if (st.kind === "rest") {
-      const { at, to } = this.rest;
-      const { stick, head } = this.stick;
+      const { at, to, s } = this.rest;
       const o = this.out(at);
       const way = this.out(add(at, to)).sub(o).normalize();
-      head.position.copy(o).addScaledVector(way, 0.86);
-      stick.position.copy(head.position);
-      stick.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), way);
-      stick.scale.set(1.45, 1, 1);
-      head.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), way);
-      head.scale.setScalar(st.head[2]);
+      this.stick.lay(st.rest, o.addScaledVector(way, s), way, st.length);
+    }
+    this.longer.visible = !!st.more;
+    if (st.more) {
+      const { tip, dir } = this.cue;
+      this.longer.position.copy(this.out(add(tip, dir, -(CUE.length + 0.014 + st.more / 2))));
+      this.longer.scale.set(st.more, 1, 1);
+      this.longer.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), this.out(add(tip, dir)).sub(this.out(tip)).normalize());
     }
     this.cube.visible = this.busyHand > 0.5;
     if (this.cube.visible) {
@@ -1039,7 +1029,11 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     setRod(4, p(seen.head).add(new THREE.Vector3(0, 0, 0.06)), 0.085, p(seen.neck), 0.08);
     setRod(5, p(lerp(seen.shoulderL, seen.shoulderR, 0.5)), 0.15, p(pose.hips), 0.15);
     setRod(6, wr, 0.036, er, 0.05);
-    setRod(7, er, 0.05, sr, 0.065);
+    // The rest is nearer the cloth than the upper arm: it gets that shadow.
+    if (this.st.kind === "rest") {
+      const { at, to, s } = this.rest;
+      setRod(7, p(add(at, to, s)), 0.009, p(add(at, to, s - this.st.length)), 0.0135);
+    } else setRod(7, er, 0.05, sr, 0.065);
     const at = [pose.feet[0], pose.feet[1], lerp(pose.hips, seen.chest, 0.4)];
     at.forEach((q, i) => {
       const w = p(q);
@@ -1066,7 +1060,7 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     const rest = this.st.kind === "rest";
     const up = 1 - smooth(clamp(this.k, 0, 1));
     const far = (portrait ? 1.25 : 1) * (1.06 - 0.06 * Math.min(1, t / 4)) * (1 + 0.18 * up);
-    const at = rest ? [-1.12, 0.05, 0.1] : [-0.62, 0, 0.07];
+    const at = rest ? [0.24 - this.st.hold, 0.05, 0.1] : [-0.62, 0, 0.07];
     const from = rest ? [1.45, -1.55, 0.4] : [1.35, -1.45, 0.42];
     // The player may be leaning in from the side.
     const mid = lerp(this.st.up.hips, [-1.5, 0.1, 0.1], 0.35);

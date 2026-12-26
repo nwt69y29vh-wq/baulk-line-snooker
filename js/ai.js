@@ -8,6 +8,10 @@
  * best safety. Then a human-sized error is added to the cue action: the levels
  * differ in cueing accuracy and in how much they consider.
  *
+ * League and Pro also ask what a player asks: what do I leave if I miss, is
+ * the next ball on, could I lay a snooker instead? Everything is counted in
+ * points, as far as they can be expected from the chance that somebody has.
+ *
  * plan() is a generator. It yields between simulations so the caller can
  * spread the thinking over several frames without dropping any.
  */
@@ -24,8 +28,8 @@ const RAD = Math.PI / 180;
 
 export const LEVELS = {
   club: { label: "Club", sigma: 0.24 * RAD, power: 0.07, tip: 0.05, targets: 3, shapes: 6, safeties: 30, nerve: 0.42 },
-  league: { label: "League", sigma: 0.1 * RAD, power: 0.045, tip: 0.03, targets: 4, shapes: 12, safeties: 55, nerve: 0.5 },
-  pro: { label: "Pro", sigma: 0.034 * RAD, power: 0.022, tip: 0.015, targets: 6, shapes: 22, safeties: 90, nerve: 0.55 },
+  league: { label: "League", sigma: 0.1 * RAD, power: 0.045, tip: 0.03, targets: 4, shapes: 12, safeties: 80, nerve: 0.5, craft: 0.5, floor: 0.4 },
+  pro: { label: "Pro", sigma: 0.034 * RAD, power: 0.022, tip: 0.015, targets: 7, shapes: 24, safeties: 170, nerve: 0.55, craft: 1, floor: 0.64 },
 };
 
 /** The strokes it considers, by the speed of the cue in m/s. */
@@ -39,6 +43,10 @@ const PACE = {
 };
 
 const gauss = (rng) => Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng());
+
+/** Points to expect from a chance `q` (0..1: the best pot there is) with that
+ *  many reds up. Long breaks come from good chances only. */
+const harvest = (q, reds) => (5 + 2.5 * reds) * q * q * Math.sqrt(q);
 
 /** P(|error| < tol) for a normal error of standard deviation sigma. */
 function within(tol, sigma) {
@@ -116,6 +124,26 @@ export class AI {
       }
     }
     return pots.sort((a, b) => b.prob - a.prob);
+  }
+
+  /**
+   * How good a position is for whoever plays from it, 0..1: the best pot, and a
+   * little for having others. Harder with the white against a cushion.
+   */
+  chance(balls, on, worth = null) {
+    if (!on.length) return 0;
+    const c = balls[0];
+    const sigma = Math.max(this.level.sigma, 0.05 * RAD);
+    let [a, b] = [0, 0];
+    for (const p of this.listPots(balls, on, c.x, c.y, sigma)) {
+      // Where the cue has to lie: over a cushion the tip cannot get low.
+      const bx = Math.abs(c.x - Math.cos(p.angle) * 0.1) - TABLE.HL;
+      const by = Math.abs(c.y - Math.sin(p.angle) * 0.1) - TABLE.HW;
+      const v = p.prob * (Math.max(bx, by) > 0 ? 0.8 : 1) * (worth ? worth(p) : 1);
+      if (v > a) (b = a), (a = v);
+      else if (v > b) b = v;
+    }
+    return Math.min(1, a * (1 - 0.12 * (1 - Math.min(1, b / (a || 1)))));
   }
 
   /** Best chance waiting for whoever plays next from this position. */
@@ -257,6 +285,7 @@ export class AI {
     const points = (id) =>
       phase === PHASE.COLOUR ? valueOf(id) : phase === PHASE.ORDER ? valueOf(nextOrder) : 1;
     const behind = frame.scores[1 - frame.player] - frame.scores[frame.player];
+    if (L.craft) return this.execute(yield* this.weigh(sim, frame, balls, targets, on), place);
 
     /* ---- pots ---- */
     let pots = this.listPots(balls, targets, balls[0].x, balls[0].y);
@@ -323,6 +352,128 @@ export class AI {
     );
   }
 
+  /**
+   * The same decision as a match player makes it. Every pot worth a look is
+   * played out, the best of them also when it misses; then the safeties; then
+   * whichever is worth most, in points.
+   */
+  *weigh(sim, frame, balls, targets, on) {
+    const L = this.level;
+    this.late = false; // set from outside when it is taking too long
+    const { phase, redsLeft: reds, nextColour: nextOrder } = frame;
+    const points = (id) => (phase === PHASE.COLOUR ? valueOf(id) : phase === PHASE.ORDER ? valueOf(nextOrder) : 1);
+    const behind = frame.scores[1 - frame.player] - frame.scores[frame.player];
+    const left = frame.remaining;
+    // Not enough left on the table: only penalties can win it now.
+    const chasing = behind > left;
+    const oppOn = (after) => {
+      const r = after.filter((b) => isRed(b.id) && b.onTable).map((b) => b.id);
+      return r.length ? r : [COLOURS.find((k) => after[k].onTable) ?? BLACK];
+    };
+    const legalFor = (id) => ((frame.mustNominate && !on.includes(id)) || phase === PHASE.COLOUR ? [id] : on);
+
+    /* ---- the pots, and where they leave the white ---- */
+    const easy = (p) => p.prob * (1 + 0.06 * points(p.id));
+    const pots = this.listPots(balls, targets, balls[0].x, balls[0].y).sort((a, b) => easy(b) - easy(a)).slice(0, L.targets);
+    const list = [];
+    const heights = [0, -0.32, 0.36, -0.48, 0.18, -0.16];
+    for (const pot of pots) {
+      const line = this.pocketLine(balls, pot);
+      yield;
+      if (!line) continue;
+      const base = within(((line.half / pot.dp) * D * pot.cos) / Math.max(pot.dc, 0.08), L.sigma);
+      if (base < 0.12) continue;
+      const legal = legalFor(pot.id);
+      const gain = points(pot.id);
+      const down = phase === PHASE.ORDER && pot.id === nextOrder ? [pot.id] : [];
+      let tried = 0;
+      for (let k = 0; tried < L.shapes && k < heights.length * PACE.pot.length; k++) {
+        const power = PACE.pot[k % PACE.pot.length];
+        const height = heights[(k + Math.floor(k / PACE.pot.length)) % heights.length];
+        const side = L.shapes > 15 && k % 3 === 2 ? (this.rng() < 0.5 ? -0.25 : 0.25) : 0;
+        const vOb = powerToSpeed(power) * 1.4 * 0.97 * pot.cos * 0.72;
+        if (vOb * vOb < 2 * sim.muRoll * 9.81 * (pot.dp + 0.12) + 0.03) continue;
+        tried++;
+        const tip = clampTip(side, height);
+        const shot = this.solveAim(balls, pot, line.out, power, tip.side, tip.height);
+        if (!shot) continue;
+        const rec = this.tryShot(balls, shot, legal);
+        yield;
+        if (!rec.clean || !rec.potted.includes(pot.id)) continue;
+        if (rec.potted.some((id) => id !== pot.id && !(phase === PHASE.RED && isRed(id)))) continue;
+        const after = this.settle(rec, down);
+        const look = this.prospect(after, phase, pot.id, nextOrder);
+        const prob = base * (1 - Math.max(0, power - PACE.hard) * 0.35) * (Math.hypot(side, height) > 0.4 ? 0.985 : 1);
+        const redsThen = after.reduce((n, b) => n + (isRed(b.id) && b.onTable ? 1 : 0), 0);
+        list.push({ ...shot, pot, tol: base, prob, look, gain, redsThen, legal, nominate: pot.id, target: pot.id, kind: "pot", value: prob * (gain + harvest(look, redsThen)) });
+      }
+    }
+    // A closer look at the best: how it comes out with a real cue action, and
+    // what the other player finds after a miss.
+    list.sort((a, b) => b.value - a.value);
+    let best = null;
+    for (const s of list.slice(0, 3 + Math.round(4 * L.craft))) {
+      const swing = Math.max(2.2 * L.sigma, 0.0012);
+      let [risk, n] = [0, 0];
+      for (const e of [-1, 1]) {
+        const rec = this.tryShot(balls, { ...s, angle: s.angle + e * swing }, s.legal);
+        yield;
+        if (rec.potted.includes(s.target)) {
+          // Still in: count where that leaves it, with the rest of the shape.
+          const after = this.settle(rec, []);
+          s.look = s.look * 0.75 + 0.25 * this.prospect(after, phase, s.target, nextOrder);
+          continue;
+        }
+        const after = this.settle(rec);
+        risk += rec.clean ? harvest(this.chance(after, oppOn(after)), reds) : 5 + harvest(0.6, reds);
+        n++;
+      }
+      s.risk = n ? risk / n : harvest(0.65, reds);
+      s.value = s.prob * (s.gain + harvest(s.look, s.redsThen)) - (1 - s.prob) * (s.risk + 1.5);
+      if (chasing && reds <= 1) s.value *= 0.3; // the balls are needed for the snookers
+      if (!best || s.value > best.value) best = s;
+    }
+    if (best) best.why = `next ${best.look.toFixed(2)} risk ${best.risk.toFixed(0)}`;
+    // Nothing to think about.
+    if (best && best.prob > 0.9 && !(chasing && reds <= 1)) return best;
+
+    /* ---- or keep it safe ---- */
+    const safe = yield* this.findSafety(balls, frame, targets, on);
+    if (!best && !safe) {
+      const t = balls[on[0]];
+      const angle = Math.atan2(t.y - balls[0].y, t.x - balls[0].x);
+      return { angle, power: PACE.hopeful, ...resolveCue(balls, angle, 0, 0), nominate: on[0], kind: "hopeful" };
+    }
+    if (!safe) return best;
+    if (!best) return safe;
+    // Low percentages are for when a miss costs nothing, or time is running out.
+    const free = best.risk < harvest(0.35, reds) + 0.5;
+    const must = behind > 0 && phase === PHASE.ORDER && best.prob > 0.3;
+    if (best.prob < L.floor && !free && !must) return safe;
+    if (best.prob < L.floor * 0.6 && !must) return safe;
+    return best.value > safe.value + (must ? -4 : 0) ? best : safe;
+  }
+
+  /** How good the next shot of a break looks, after `id` has gone. */
+  prospect(after, phase, id, nextOrder) {
+    const next = this.nextOn(after, phase, id, nextOrder);
+    if (!next.length) return 1;
+    if (phase !== PHASE.RED) return this.chance(after, next, (p) => this.angle(p));
+    // On a colour: its worth, and whether it leads back to the reds.
+    const reds = after.filter((b) => isRed(b.id) && b.onTable);
+    return this.chance(after, next, (p) => {
+      const t = after[p.id];
+      let near = 9;
+      for (const r of reds) near = Math.min(near, Math.hypot(r.x - t.x, r.y - t.y));
+      const way = reds.length ? 1 - 0.09 * Math.min(3, near) : 1;
+      return (0.72 + 0.04 * valueOf(p.id)) * way * this.angle(p);
+    });
+  }
+  /** Straight pots hold the white; a little angle takes it somewhere. */
+  angle(p) {
+    return p.cos > 0.996 ? 0.93 : p.cos < 0.6 ? 0.9 : 1;
+  }
+
   /** Balls on after potting `id` legally. */
   nextOn(balls, phase, id, nextOrder) {
     if (phase === PHASE.RED) return COLOURS.filter((c) => balls[c].onTable);
@@ -378,10 +529,12 @@ export class AI {
           if (hit && need.includes(hit)) cands.push({ id: hit, angle, power });
         }
         if (k % 6 === 5) yield;
+        if (this.late && cands.length > 3) break;
       }
       for (const b of s.balls) b.state = POTTED;
     }
 
+    if (L.craft) return yield* this.choose(balls, frame, on, cands);
     // Shuffle, then play out as many as this level considers.
     for (let i = cands.length - 1; i > 0; i--) {
       const j = Math.floor(this.rng() * (i + 1));
@@ -411,6 +564,96 @@ export class AI {
         (cue0.x < TABLE.baulkX ? 1 : 0) +
         rec.potted.length * 2;
       if (!best || value > best.value) best = { ...shot, value, nominate: cand.id, kind: "safety", target: cand.id };
+    }
+    return best;
+  }
+
+  /**
+   * The best safety among candidates: play them all once, work on the most
+   * promising (a touch thicker, thinner, softer, with side), then see which of
+   * those still does its job with a real cue action. Worth, in points: what
+   * the other player cannot do next, and a snooker for what it may bring.
+   */
+  *choose(balls, frame, on, cands) {
+    const L = this.level;
+    const reds = frame.redsLeft;
+    const behind = frame.scores[1 - frame.player] - frame.scores[frame.player];
+    const chasing = behind > frame.remaining;
+    const left = harvest(0.75, reds);
+    const judge = (shot) => {
+      const legal = frame.phase === PHASE.COLOUR || !on.includes(shot.id) ? [shot.id] : on;
+      const rec = this.tryShot(balls, shot, legal);
+      if (!rec.clean) return -7 - left;
+      const after = this.settle(rec);
+      const lie = after[0];
+      const theirs = after.filter((b) => isRed(b.id) && b.onTable).map((b) => b.id);
+      const oppOn = theirs.length ? theirs : [COLOURS.find((k) => after[k].onTable) ?? BLACK];
+      const threat = this.chance(after, oppOn);
+      let v = -harvest(threat, reds);
+      // How many of them can be reached at all, and from how far.
+      const all = after.filter((b) => b.id && b.onTable).map((b) => b.id);
+      let [seen, near] = [0, 9];
+      for (const id of oppOn) {
+        const t = after[id];
+        const d = Math.hypot(t.x - lie.x, t.y - lie.y);
+        if (!pathClear(after, lie.x, lie.y, (t.x - lie.x) / d, (t.y - lie.y) / d, Math.max(0, d - D), all.filter((i) => i !== id))) continue;
+        seen++;
+        near = Math.min(near, d);
+      }
+      if (isSnookered(after, oppOn, false)) v += 3.4 + 0.16 * left + (chasing ? 9 : 0);
+      else if (!seen) v += 2 + (chasing ? 4 : 0);
+      else v += Math.min(2.4, near) * 0.55 - Math.min(4, seen) * 0.12;
+      // Tight on a cushion, best of all at the far end from the reds.
+      const wall = Math.min(TABLE.HL - Math.abs(lie.x), TABLE.HW - Math.abs(lie.y)) - R;
+      if (wall < 0.05) v += 0.9;
+      if (reds && lie.x < TABLE.baulkX) v += 0.8;
+      // A ball that drops on the way is luck, not a plan: a small bonus. What
+      // matters is what is left when it does not.
+      if (rec.potted.length) v = 1.5;
+      return v;
+    };
+    const make = (c) => {
+      const tip = clampTip(c.side, c.height);
+      return { id: c.id, base: c.angle, angle: c.angle, power: c.power, ...resolveCue(balls, c.angle, tip.side, tip.height) };
+    };
+    for (let i = cands.length - 1; i > 0; i--) {
+      const j = Math.floor(this.rng() * (i + 1));
+      [cands[i], cands[j]] = [cands[j], cands[i]];
+    }
+    const field = [];
+    for (const c of cands.slice(0, L.safeties)) {
+      if (this.late && field.length > 20) break;
+      const shot = make({ ...c, side: (this.rng() - 0.5) * 0.4, height: (this.rng() - 0.45) * 0.5 });
+      shot.value = judge(shot);
+      field.push(shot);
+      yield;
+    }
+    field.sort((a, b) => b.value - a.value);
+    // Work on the best few.
+    const few = field.slice(0, 2 + Math.round(5 * L.craft));
+    for (const shot of [...few]) {
+      if (this.late) break;
+      const d = Math.hypot(balls[shot.id].x - balls[0].x, balls[shot.id].y - balls[0].y);
+      const touch = 0.0045 / Math.max(d, 0.15);
+      for (const [a, p, s] of [[1, 1, 0], [-1, 1, 0], [0, 1.09, 0], [0, 0.92, 0], [0, 1, 0.22], [0, 1, -0.22]]) {
+        const t = make({ id: shot.id, angle: shot.angle + a * touch, power: Math.min(1, shot.power * p), side: shot.side + s, height: shot.height });
+        t.value = judge(t);
+        few.push(t);
+        yield;
+      }
+    }
+    few.sort((a, b) => b.value - a.value);
+    // It has to come off with an ordinary cue action, not only a perfect one.
+    let best = null;
+    const again = 2 + Math.round(3 * L.craft);
+    for (const shot of few.slice(0, 2 + Math.round(4 * L.craft))) {
+      let sum = shot.value;
+      for (let i = 0; i < again; i++) {
+        sum += judge({ ...shot, angle: shot.angle + gauss(this.rng) * L.sigma, power: Math.max(0.03, shot.power * (1 + gauss(this.rng) * L.power)) });
+        yield;
+      }
+      const value = sum / (again + 1);
+      if (!best || value > best.value) best = { ...shot, value, nominate: shot.id, kind: "safety", target: shot.id };
     }
     return best;
   }

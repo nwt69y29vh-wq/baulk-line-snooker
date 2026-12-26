@@ -15,6 +15,7 @@ import * as THREE from "../../vendor/three.min.js";
 import { BALL, TABLE } from "../config.js";
 import { POTTED } from "../physics/engine.js";
 import { setRod } from "./lighting.js";
+import { Rest, RESTS, SETS, chooseRest } from "./rest.js";
 import { ANGLES, Hand, Sleeve, WRIST, anglesOf } from "./hands.js";
 import data from "./hands-data.js";
 
@@ -126,7 +127,9 @@ export class Arms {
     this.grip = new Hand(1);
     this.front = new Sleeve();
     this.back = new Sleeve();
-    this.group.add(this.bridge.mesh, this.grip.mesh, this.front.mesh, this.back.mesh);
+    this.rest = new Rest();
+    this.rested = false; // too far for a hand: the cue lies in a rest
+    this.group.add(this.bridge.mesh, this.grip.mesh, this.front.mesh, this.back.mesh, this.rest.group);
 
     this.spot = null; // where the bridge is meant to be: { d, floor }
     this.d = new Eased(BRIDGE);
@@ -276,6 +279,44 @@ export class Arms {
     return c;
   }
 
+  /** Is the white out of reach of a hand on the table? The nearest place to
+   *  stand decides, straight behind the cue or a little to either side. */
+  _far(ball, angle) {
+    let near = 9;
+    const [bx, by] = [ball.x - 0.29 * Math.cos(angle), ball.y - 0.29 * Math.sin(angle)];
+    for (let t = -0.6; t < 0.65; t += 0.1) {
+      const [dx, dy] = [-Math.cos(angle + t), -Math.sin(angle + t)];
+      const way = Math.min(Math.abs(dx) < 1e-6 ? 9 : ((HL + 0.155) * Math.sign(dx) - bx) / dx, Math.abs(dy) < 1e-6 ? 9 : ((HW + 0.155) * Math.sign(dy) - by) / dy);
+      near = Math.min(near, way * (1 + 0.2 * Math.abs(t)));
+    }
+    // Not back and forth between the two on the edge of it.
+    return near > (this.rested ? 1.02 : 1.06);
+  }
+
+  /** The rest in place of the bridge hand: lying ahead, its stick coming back
+   *  past the player's side. In the frame of the shot, like all the rest. */
+  _rest(dt, fresh, { at, ce, balls, out, inside, lift }) {
+    const r = chooseRest(at, balls, ce);
+    const joint = V(r.base[0], r.base[1], RESTS[r.kind].at + r.lift);
+    const { stick } = SETS[0];
+    let slope = (0.0135 - joint.z) / stick;
+    for (let s = 0.2; s < stick; s += 0.05) if (inside(joint.x + r.dir[0] * s, joint.y + r.dir[1] * s) < 0.045) slope = Math.max(slope, (railTop + 0.0135 - joint.z) / s);
+    const dir = V(r.dir[0], r.dir[1], slope).normalize();
+    // It slides to a better place rather than jump there.
+    const k = fresh || !this.lain ? 1 : 1 - Math.exp(-dt / 0.07);
+    const was = (this.lain ??= { joint: joint.clone(), dir: dir.clone() });
+    const busy = was.joint.distanceToSquared(joint) + was.dir.distanceToSquared(dir) > 1e-9;
+    was.joint.lerp(joint, busy ? k : 1);
+    was.dir.lerp(dir, busy ? k : 1).normalize();
+    const j = was.joint.clone();
+    j.z += lift;
+    const o = out(j);
+    const way = o.clone().sub(out(j.clone().add(was.dir))).normalize();
+    this.rest.lay(r.kind, o, way, stick);
+    setRod(4, o, 0.008, o.clone().addScaledVector(way, -stick), 0.0135);
+    return busy;
+  }
+
   _pose(dt, eye, fresh) {
     const { ball, angle, strike, pull, balls } = this.shot;
     const { side, height, elev } = strike;
@@ -297,6 +338,13 @@ export class Arms {
     const { tall } = this;
     let busy = this.set.to(-spin * 0.035, 0.12, dt);
     busy = this.sway.to(-spin * 0.02, 0.2, dt, 1e-5) || busy;
+
+    const rested = this._far(ball, angle);
+    const swapped = rested !== this.rested;
+    this.rested = rested;
+    this.bridge.mesh.visible = this.front.mesh.visible = !rested;
+    this.rest.group.visible = rested;
+    if (swapped) this.lain = null;
 
     /* ---- where the bridge goes ---- */
     const spot = this._place((d) => ({ x: ox - ca * ce * d, y: oy - sa * ce * d, z: oz + se * d }), ca, sa, balls);
@@ -407,6 +455,16 @@ export class Arms {
     setRod(3, e1, 0.045, s1, 0.055);
     setRod(4, tip(0.09, 0.008), 0.0085, out(V(hand.x, hand.y + 0.012, hand.z - 0.012)), 0.014);
     setRod(5, tip(0.085, 0.06), 0.0085, out(V(hand.x, hand.y + 0.042, hand.z - 0.014)), 0.016);
+    if (rested) {
+      for (const i of [1, 2, 3, 5]) setRod(i, null);
+      const others = [];
+      for (let i = 1; i < balls.length; i++) if (balls[i].state < POTTED) others.push([ca * (balls[i].x - ox) + sa * (balls[i].y - oy), (ca * (balls[i].y - oy) - sa * (balls[i].x - ox)) * m]);
+      const inside = (x, y) => {
+        const p = out(V(x, y, 0));
+        return Math.min(HL - Math.abs(p.x), HW - Math.abs(p.y));
+      };
+      busy = this._rest(dt, fresh || swapped, { at: (s) => oz + se * s, ce, balls: others, out, inside, lift: 0.1 * (1 - down) + 0.16 * off + 0.05 * gone }) || busy;
+    }
     setRod(6, out(g), 0.03, w2, 0.03);
     setRod(7, w2, 0.033, e2, 0.045);
     return busy;
