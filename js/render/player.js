@@ -916,6 +916,7 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
    *   chalk  0..1, chalking the cue
    *   show   0 not there, 1 there: fades between
    *   watch  a place on the table to look at when standing
+   *   far    seen from across the hall
    * @returns {boolean} true if anything moved
    */
   update(dt, w) {
@@ -957,6 +958,7 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     this.k = w.down;
     this.pull = w.pull;
     this.show.value = w.show;
+    this.hair.far(!!w.far);
     const e = smooth(clamp(w.down, 0, 1));
     const t = this.clock;
     const still = 1 - (base.going ?? 0);

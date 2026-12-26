@@ -13,7 +13,8 @@ import { surface } from "./lighting.js";
 import { reliefTexture } from "./textures.js";
 import data from "./player-data.js";
 
-const LAYERS = 16;
+/** Layers close by, and from the main camera, where a head is a few pixels. */
+const [LAYERS, FEW] = [11, 6];
 const HEART = [0.038, 0, 1.692]; // the middle of the head, in the body's own frame
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const mix = (a, b, k) => a + (b - a) * k;
@@ -94,7 +95,7 @@ function shapeOf(build) {
   g.setAttribute("aComb", new THREE.BufferAttribute(comb, 4));
   g.setAttribute("aRoot", new THREE.BufferAttribute(root, 4));
   g.setAttribute("aOwn", new THREE.BufferAttribute(own, 3));
-  g.setAttribute("aLayer", new THREE.InstancedBufferAttribute(Float32Array.from({ length: LAYERS }, (_, i) => i / (LAYERS - 1)), 1));
+  g.setAttribute("aLayer", new THREE.InstancedBufferAttribute(Float32Array.from({ length: LAYERS }, (_, i) => i), 1));
   const shape = { g, axis, cut };
   made.set(build, shape);
   return shape;
@@ -106,12 +107,12 @@ attribute vec4 aComb, aRoot;
 attribute vec3 aOwn;
 attribute float aLayer;
 uniform vec4 uHead[3], uNeck[3];
-uniform float uLift;
+uniform float uLift, uStep;
 varying vec4 vRoot;
 varying vec3 vComb, vOwn;
 varying float vLayer, vLong;`,
   code: `
-    float s = aLayer, len = aComb.w;
+    float s = aLayer * uStep, len = aComb.w;
     // Up from the root, then over: the tip follows the curve of the head.
     float along = len * s * mix(1., s, uLift) * (1. - .55 * uLift);
     float high = .0012 + len * uLift * s * (1.35 - .5 * s) + .0035 * s * aRoot.y;
@@ -132,6 +133,8 @@ const SHADE = `
   vec3 e1 = normalize(cross(uPole, vec3(.21, .37, .9))), e2 = cross(uPole, e1);
   vec2 h = vec2(dot(q, e1), dot(q, e2));
   float w = dot(q, uPole), r2 = max(dot(h, h), 1e-5);
+  // Past the ends of the hair, or outside the hairline: no strand can be here.
+  if (vRoot.x < -.75) discard;
   float stray = texture2D(uRelief, vOwn.xz * 7. + vOwn.y * 5.).z - .5;
   float turn = atan(h.y, h.x) + stray * .32 * uLoose;
   float down = atan(sqrt(r2), w);
@@ -178,6 +181,10 @@ export class Hair {
   constructor(u) {
     const bone = (name) => ({ value: u.uBone.value.slice(data.bones.indexOf(name) * 3, data.bones.indexOf(name) * 3 + 3) });
     this.pole = { value: new THREE.Vector3(0, 0, 1) };
+    // One plain sample a strand: many layers lie over each other here.
+    const relief = reliefTexture();
+    relief.anisotropy = 1;
+    this.step = { value: 1 / (LAYERS - 1) };
     this.lift = { value: 0.3 };
     this.loose = { value: 0.5 };
     this.thin = { value: 0 };
@@ -186,7 +193,7 @@ export class Hair {
       rods: 1,
       pars: "uniform vec3 uHair, uPole;\nuniform float uShow, uLoose, uThin;\nuniform sampler2D uRelief;\nvarying vec4 vRoot;\nvarying vec3 vComb, vOwn;\nvarying float vLayer, vLong;",
       shade: SHADE,
-      uniforms: { uHair: u.uHair, uShow: u.uShow, uHead: bone("head"), uNeck: bone("neck"), uPole: this.pole, uLift: this.lift, uLoose: this.loose, uThin: this.thin, uRelief: { value: reliefTexture() } },
+      uniforms: { uHair: u.uHair, uShow: u.uShow, uHead: bone("head"), uNeck: bone("neck"), uPole: this.pole, uLift: this.lift, uStep: this.step, uLoose: this.loose, uThin: this.thin, uRelief: { value: relief } },
       move: MOVE,
       transparent: true,
       depthWrite: false,
@@ -194,6 +201,13 @@ export class Hair {
     this.mesh = new THREE.Mesh(shapeOf("you").g, this.material);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 2;
+  }
+
+  /** Fewer layers will do from far away. */
+  far(on) {
+    const n = on ? FEW : LAYERS;
+    this.mesh.geometry.instanceCount = n;
+    this.step.value = 1 / (n - 1);
   }
 
   /** Whose head it is on. */

@@ -71,6 +71,8 @@ still agree with each other.
     js/render/player.js     whoever is at the table, as the television sees them
     js/render/stance.js     where feet, hips, arms and eyes go for any shot
     js/render/walk.js       the way round the table, footprint by footprint
+    js/render/hair.js       everybody's hair: the cut, the comb and the strands
+    js/render/rest.js       the rests: cross, spider and swan-neck, and which to use
     js/render/marks.js      the sheet that the marks on the cloth are drawn on
     js/render/player-data.js  the player's body and clothes (made by tools/)
     js/render/balls.js      balls with traced reflections and soft shadows
@@ -139,8 +141,11 @@ after your own shot. The stance is worked out for every shot, not played back:
 feet on the floor, hips to the side of the line, bridge hand near the white,
 chin on the cue, and an upright forearm at the strike. The cue and the hand
 round it are kept outside the outline of the body. When the white is out of
-reach they use the rest, and swap hands if that saves crossing the arms. If even
-that cannot reach, only the cue is shown.
+reach they use a rest, and swap hands if that saves crossing the arms. The rests
+are always the size they really are: the cross, lying flat or on its side; the
+spider, to cue over a ball; the swan-neck, when there is no room to stand a
+spider. For the longest shots there is a longer stick, and an extension on the
+cue. In your own view the same rest takes the place of the bridge hand.
 
 Between shots the computer's player chalks the cue, walks round the table with
 feet that stay where they are put, steps into the shot and gets down. The main
@@ -149,6 +154,14 @@ screen to skip ahead. Each opponent has a face and a build of their own. In the
 main camera, a player who would stand between the camera and the table is left
 out while the balls run. Your player has the skin, hair, clothes and hand you
 chose.
+
+## How the computer decides
+
+Club looks for pots and tries a few safeties. League and Pro weigh every shot in
+points: what a pot brings and leads to, what the other player finds if it
+misses, and what a safety leaves or a snooker may bring. They play the best
+safeties out again with small errors, and choose one that still works. The
+levels differ in cueing accuracy as well; nobody gets help from the physics.
 
 ## Cameras
 

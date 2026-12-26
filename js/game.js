@@ -659,7 +659,7 @@ export class Game {
     const show = mode === "tv" ? 1 : mode === "main" && clear ? person.seen : 0;
     const hit = this.sim.balls[(played && this.story?.hit) || 0];
     const watch = person.k < 1 ? (hit.onTable ? hit : this.sim.balls[0]) : null;
-    view.body = { walk: person.walk ?? null, down: person.k, pull: this.pull, chalk: person.chalk ?? 0, show, watch: watch && { x: watch.x, y: watch.y } };
+    view.body = { walk: person.walk ?? null, down: person.k, pull: this.pull, chalk: person.chalk ?? 0, show, far: mode === "main", watch: watch && { x: watch.x, y: watch.y } };
   }
 
   /** Still at the table, seeing the ball leave the tip? */
