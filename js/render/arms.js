@@ -92,6 +92,8 @@ export const GRIP = { q: new THREE.Quaternion(...data.grip.q).normalize(), at: d
 export const GRIP_FRAME = frame(GRIP.q, GRIP.at, -1);
 export const GRIP_WRIST = through(GRIP_FRAME, WRIST);
 /** A hand with nothing to do: thumb, then each finger. */
+/** A hand with nothing to do, at the end of a hanging arm. */
+export const HANG = anglesOf([[14, 20, 6, 14, 26], [28, -2, 40, 24], [32, 0, 44, 26], [36, 2, 46, 28], [40, 4, 44, 26]]);
 export const EASY = anglesOf([[0, 28, 0, 4, 18], [16, -4, 28, 16], [20, 0, 32, 18], [24, 4, 34, 20], [26, 9, 32, 18]]);
 
 /**

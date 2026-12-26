@@ -12,9 +12,10 @@ import { BALL, CUE, TABLE } from "../config.js";
 import { brass, setRod, surface } from "./lighting.js";
 import { reliefTexture } from "./textures.js";
 import { ANGLES, Hand, WRIST } from "./hands.js";
-import { BRIDGE, bridgeFor, EASY, GRIP, GRIP_FRAME, GRIP_WRIST, SHIRTS, SKINS, frame, join, through } from "./arms.js";
+import { BRIDGE, bridgeFor, GRIP, GRIP_FRAME, GRIP_WRIST, HANG, SHIRTS, SKINS, frame, join, through } from "./arms.js";
 import { EDGE, GROUND, HIP, add, blend, bones, idle, len, lerp, rise, solve, sub, unit } from "./stance.js";
 import { Walk } from "./walk.js";
+import { Hair } from "./hair.js";
 import data from "./player-data.js";
 
 const { R } = BALL;
@@ -305,13 +306,16 @@ const BODY = `
     float rim = length(vec3(q.x, side, q.z) - ball);
     base *= 1. - .72 * (1. - smoothstep(.0128, .0158, rim)) * smoothstep(-.002, .003, q.z - ball.z);
     base *= 1. - .3 * (1. - smoothstep(.0128, .0148, rim)) * smoothstep(.002, -.002, q.z - ball.z);
-    // Hair, in strands that run back from the brow, thinning out at the edge.
+    // Under the hair itself (hair.js) the scalp is dark, less so toward the edge.
     float st = texture2D(uRelief, vec2(q.x * 3. + q.z * 2., q.y * 26. + q.z * 14.)).z;
     float s2 = texture2D(uRelief, vec2(q.x * 9. - q.z * 8., q.y * 170. + q.z * 60.)).z;
     float s3 = texture2D(uRelief, vec2(q.y * 60. + q.x * 50., q.z * 16.)).z;
     float edge = mix(s3, s2 * .65 + st * .35, smoothstep(1.715, 1.745, q.z));
     float h = smoothstep(.04, .62, DATA.z + (edge - .5) * .62 * smoothstep(.0, .2, DATA.z));
-    vec3 crop = uHair * (.42 + 1.1 * st * s2 + .35 * s2);
+    h *= 1. - uThin * smoothstep(.055, .105, q.x) * smoothstep(.018, .05, side);
+    h *= 1. - .1 * uThin;
+    vec3 crop = uHair * (.3 + .5 * st * s2 + .2 * s2);
+    h *= .82;
     base = mix(base, crop, h);
     // Pores, and fine lines across the brow and beside the eyes.
     vec3 A = normalize(cross(vec3(0., 0., 1.), N) + 1e-4), B = cross(N, A);
@@ -458,6 +462,7 @@ export class Player {
     this.low = { value: 1 };
     this.gaze = { value: 0.25 };
     this.blink = { value: 0 };
+    this.thin = { value: 0 }; // how far the hair has gone back at the temples
     this.colours = { uSkin: { value: new THREE.Color() }, uHair: { value: new THREE.Color() }, uShirt: { value: new THREE.Color() }, uVest: { value: new THREE.Color() } };
     this.uBone = { value: Array.from({ length: COUNT * 3 }, () => new THREE.Vector4()) };
     this.material = surface({
@@ -465,12 +470,13 @@ export class Player {
       rods: 1,
       data: true,
       pars: `${DETAIL}
-uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink;\nuniform sampler2D uRelief;\nvarying vec3 vR;`,
+uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, uThin;\nuniform sampler2D uRelief;\nvarying vec3 vR;`,
       shade: BODY,
-      uniforms: { ...this.colours, uShow: this.show, uLow: this.low, uGaze: this.gaze, uBlink: this.blink, uBone: this.uBone, uRelief: { value: reliefTexture() } },
+      uniforms: { ...this.colours, uShow: this.show, uLow: this.low, uGaze: this.gaze, uBlink: this.blink, uThin: this.thin, uBone: this.uBone, uRelief: { value: reliefTexture() } },
       move: MOVE,
       side: THREE.DoubleSide,
     });
+    this.hair = new Hair({ uHair: this.colours.uHair, uShow: this.show, uBone: this.uBone });
     this.bridge = new Hand(1);
     this.grip = new Hand(1);
     this.hands = [this.bridge, this.grip];
@@ -490,6 +496,8 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink;\n
     this.mesh = new THREE.Mesh(shapeOf(this.build, out), this.material);
     this.mesh.frustumCulled = false;
     this.mesh.matrixAutoUpdate = false;
+    this.mesh.add(this.hair.mesh);
+    this.hair.cut(this.build);
     this.group.add(this.mesh, this.bridge.mesh, this.grip.mesh);
     this._restStick();
     this._ground();
@@ -551,7 +559,11 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink;\n
     c.uVest.value.set(VESTS[o.vest] ?? VESTS.navy);
     // Dark skin on a face that fits it.
     this.build = o.build && o.build !== "you" ? o.build : o.skin === "dark" ? "deep" : "you";
-    if (this.mesh) this.mesh.geometry = shapeOf(this.build);
+    if (this.mesh) {
+      this.mesh.geometry = shapeOf(this.build);
+      this.hair.cut(this.build);
+    }
+    this.thin.value = this.build === "club" ? 1 : 0;
     this.natural = o.hand === "left" ? -1 : 1;
     this._hand(this.natural);
     for (const h of this.hands) {
@@ -837,14 +849,14 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink;\n
     /* the cue: along the shot; upright, its butt on the floor; or carried,
        clear of the floor, going forward and back with the arm */
     const dirDown = [L.ce, 0, -L.se];
-    const lean = mix(0.09, 0.02, chalk) + (0.17 - 0.09 * swing) * going;
-    const dirUp = unit(turned([lean, mix(-0.05, 0.03, chalk), 1]));
+    const lean = mix(mix(-0.05, 0.02, chalk), 0.46 - 0.05 * swing, going);
+    const dirUp = unit(turned([lean, mix(mix(0.03, 0.03, chalk), -0.1, going), 1]));
     const dir = unit(lerp(dirUp, dirDown, e));
-    const holdUp = mix(mix(0.42, 0.47, chalk), 0.66, going);
+    const holdUp = mix(mix(0.33, 0.47, chalk), 0.72, going);
     // The butt stands beside the right foot, never on it.
     const foot = up.feet[1];
-    const butt = add([foot[0], foot[1], GROUND], turned([mix(0.1, 0.36, chalk), mix(-0.13, 0.06, chalk), 0]));
-    const stand = lerp(add(butt, dirUp, CUE.length + 0.016 - holdUp), add(up.hips, turned([0.12 - 0.11 * swing, -0.27, -0.03])), going);
+    const butt = add([foot[0], foot[1], GROUND], turned([mix(0.3, 0.36, chalk), mix(-0.21, 0.06, chalk), 0]));
+    const stand = lerp(add(butt, dirUp, CUE.length + 0.016 - holdUp), add(up.hips, turned([0.17 + 0.05 * swing, -0.27, 0.09 + 0.01 * swing])), going);
     const g = L.at(st.hold + pull);
     const grip = lerp(stand, g, e);
     // On the way down it passes outside the leg and the face.
@@ -855,7 +867,7 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink;\n
     this.cue = { tip: add(grip, dir, hold), dir };
 
     /* the striking hand: forearm and hand hang from the elbow like two links */
-    const nUp = turned([-0.8, -0.35, -0.35]);
+    const nUp = turned([-1, -0.12, mix(-0.5, -0.1, going)]);
     let nDown = st.pole ?? [L.se * Math.cos(LEAN), -Math.sin(LEAN), L.ce * Math.cos(LEAN)];
     let cock = 0;
     let elbow = st.elbow ?? null;
@@ -901,7 +913,7 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink;\n
       elbowR: elbow,
       sure: smooth(clamp((k - 0.75) * 4, 0, 1)),
       poleL: lerp(turned(lerp([-0.95, 0.3, -0.1], [-0.2, 0.7, -0.8], chalk)), [0.05, 0.75, -0.6], e),
-      poleR: lerp(turned([-0.9, -0.4, -0.3]), st.pole ?? [-0.35, -0.25, 1], e),
+      poleR: lerp(turned([-0.55, mix(-0.22, -0.4, chalk), -0.8]), st.pole ?? [-0.35, -0.25, 1], e),
     };
   }
 
@@ -975,7 +987,7 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink;\n
     this.now = { x: here[0], y: here[1], way: this.way + base.way * m, m, feet: pose.feet.map((p) => [X(p[0], p[1]), Y(p[0], p[1]), p[2]]), toes: pose.toes.map((a) => this.way + a * m) };
 
     const { left, right, loose, cock } = this.hold;
-    for (let j = 0; j < ANGLES; j++) this.curl[j] = st.kind === "rest" ? left.bend[j] : mix(left.bend[j], EASY[j], loose * (1 - this.busyHand));
+    for (let j = 0; j < ANGLES; j++) this.curl[j] = st.kind === "rest" ? left.bend[j] : mix(left.bend[j], HANG[j], loose * (1 - this.busyHand));
     this.bridge.pose(this.curl, join(this.world, left.root));
     const open = clamp(Math.abs(cock) * 0.7, 0, 0.4) * (1 - loose);
     for (let j = 0; j < ANGLES; j++) this.curl[j] = GRIP.bend[j] * (j < 5 ? 1 : 1 - open * (j < 9 ? 0.35 : 1));

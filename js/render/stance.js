@@ -73,6 +73,21 @@ export const REACH = UPPER + FORE;
 /** Height of the hips and the ankles of somebody standing. */
 export const HIP = at.hips[2] + GROUND;
 export const ANKLE = at.footR[2];
+/** From the hip joint to the ankle with the knee straight, and where that
+ *  joint is from the middle of the hips. */
+export const LEG = THIGH + SHIN;
+export const SOCKET = sub(at.thighL, at.hips);
+
+/** Where the ankle is when a foot that stands at `foot` rolls on its toes
+ *  (pitch above 0) or on its heel (below). */
+export function rolled(foot, toe, pitch) {
+  if (!pitch) return foot;
+  const b = pitch > 0 ? 0.135 : -0.05;
+  const h = ANKLE - 0.012;
+  const [cp, sp] = [Math.cos(pitch), Math.sin(pitch)];
+  const on = b - b * cp + h * sp;
+  return [foot[0] + Math.cos(toe) * on, foot[1] + Math.sin(toe) * on, foot[2] + b * sp + h * (cp - 1)];
+}
 
 /** Where the joints of the trunk are, from the hips up. */
 function trunk(hips, Rh, Rc) {
@@ -342,20 +357,20 @@ export function plant(pose, inside) {
 export function rise(pose, inside) {
   const [a, b] = pose.feet;
   const mid = lerp(a, b, 0.5);
-  let hips = [mid[0] - 0.03, mid[1], HIP - 0.028];
+  let hips = [mid[0] - 0.03, mid[1], HIP - 0.012];
   const deep = inside(hips[0], hips[1]) + 0.2;
   if (deep > 0) {
     const away = unit([hips[0] - pose.hips[0] - Math.cos(pose.way), hips[1] - pose.hips[1] - Math.sin(pose.way), 0]);
     hips = add(hips, away, Math.min(0.14, deep));
   }
   const way = clamp(pose.way, -1.1, 1.1) * 0.6;
-  return { hips, hip: [way, 1.5, 0], back: [way * 0.8, 1.45, 0], look: [0, 1.3, 0], nod: unit([0.33, 0, 1]), feet: pose.feet, toes: pose.toes, way };
+  return { hips, hip: [way, 1.52, 0.02], back: [way * 0.8, 1.48, -0.015], look: [0, 1.3, 0], nod: unit([0.33, 0, 1]), feet: pose.feet, toes: pose.toes, way };
 }
 
 /** Somebody standing about, facing along x. */
 export function idle() {
   const at = GROUND + ANKLE;
-  return { hips: [0, 0, HIP - 0.012], hip: [0, 1.52, 0], back: [0, 1.48, 0], look: [0, 1.34, 0], nod: unit([0.33, 0, 1]), feet: [[0.05, 0.11, at], [-0.05, -0.12, at]], toes: [0.22, -0.3], way: 0 };
+  return { hips: [0, -0.028, HIP + 0.001], hip: [0, 1.54, 0.045], back: [0, 1.51, -0.03], look: [0, 1.34, 0], nod: unit([0.3, 0, 1]), feet: [[0.09, 0.12, at], [-0.03, -0.09, at]], toes: [0.32, -0.16], way: 0 };
 }
 
 /** Part of the way from one pose to another. */
@@ -486,12 +501,7 @@ export function bones(pose, arms, out) {
     const ahead = [Math.cos(toe), Math.sin(toe), 0];
     // Rolling on the toes, or on the heel.
     const pitch = pose.pitch?.[k] ?? 0;
-    if (pitch) {
-      const b = pitch > 0 ? 0.135 : -0.05;
-      const h = ANKLE - 0.012;
-      const [cp, sp] = [Math.cos(pitch), Math.sin(pitch)];
-      foot = add(add(foot, ahead, b - b * cp + h * sp), [0, 0, b * sp + h * (cp - 1)]);
-    }
+    foot = rolled(foot, toe, pitch);
     const gap = len(sub(foot, hip)) - reach;
     const tip = clamp(gap * 1.4, 0, 0.09);
     foot = add(foot, [0, 0, tip]);

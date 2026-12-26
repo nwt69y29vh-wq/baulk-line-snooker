@@ -4,12 +4,18 @@
  * says at any moment where the body and both feet are. A foot on the floor
  * never slides. Pure arithmetic, in the same frame as stance.js.
  */
-import { EDGE, GROUND, HIP, ANKLE, lerp } from "./stance.js";
+import { EDGE, GROUND, HIP, ANKLE, LEG, SOCKET, lerp, rolled } from "./stance.js";
 
-const PACE = 1.28; // metres a second, unhurried
-const STEP = 0.64;
+const PACE = 1.1; // metres a second, unhurried
+const STEP = 0.63;
+/** As a part of a step: how far ahead of the body a foot lands, and how long
+ *  both feet are on the floor. */
+const AHEAD = 0.5;
+const BOTH = 0.2;
 const [START, STOP] = [1.9, 1.15]; // m/s^2
 const ROOM = 0.34; // how far the middle of the body keeps from the timber
+const TOES = 1.08; // how far the foot has rolled when it leaves, radians
+const SOFT = 170;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const mix = (a, b, k) => a + (b - a) * k;
 const smooth = (k) => k * k * (3 - 2 * k);
@@ -107,10 +113,10 @@ export class Walk {
     for (const [foot, s] of [[1, L - 0.1], [0, L + 0.2]]) this.falls.push({ foot, s: Math.max(s, 0.02 + 0.02 * this.falls.length), at: up.feet[foot], toe: up.toes[foot] });
     this.falls.forEach((q, i) => {
       const gap = Math.min(D, q.s - (this.falls[i - 1]?.s ?? 0));
-      q.on = Math.min(q.s - 0.4 * gap, L - 0.02 - 0.12 * (this.falls.length - 1 - i));
+      q.on = Math.min(q.s - AHEAD * gap, L - 0.02 - 0.12 * (this.falls.length - 1 - i));
       q.gap = gap;
     });
-    this.falls.forEach((q, i, all) => (q.off = i < all.length - 2 ? all[i + 1].on + 0.22 * all[i + 1].gap : Infinity));
+    this.falls.forEach((q, i, all) => (q.off = i < all.length - 2 ? all[i + 1].on + BOTH * all[i + 1].gap : Infinity));
     const lead = this.falls[0].foot;
     this.rest = [0, 1].map((foot) => ({ foot, at: from.feet ? from.feet[foot] : null, toe: from.toes?.[foot], on: -9, off: foot === lead ? 0.01 : this.falls[0].on + 0.1 }));
     for (const r of this.rest) {
@@ -162,16 +168,44 @@ export class Walk {
     }
     const D = this.step;
     if (s <= a.off || !b) {
-      // On the floor: land on the heel, roll, and leave from the toes.
-      const land = a.on < -1 ? 0 : -0.3 * (1 - clamp((s - a.on) / (0.16 * D), 0, 1));
-      const leave = a.off < 1e3 ? 0.62 * ramp(s, a.off - 0.3 * D, a.off) : 0;
-      return { at: a.at, toe: a.toe, pitch: land + leave };
+      // On the floor: land on the heel, roll, and leave from the toes. The heel
+      // is up well before the foot goes.
+      const land = a.on < -1 ? 0 : -0.32 * (1 - ramp(s, a.on, a.on + 0.2 * D));
+      const leave = a.off < 1e3 ? TOES * Math.pow(clamp((s - a.off + 0.5 * D) / (0.5 * D), 0, 1), 1.7) * Math.min(1, b ? b.gap / 0.5 : 1) : 0;
+      return { at: a.at, toe: a.toe, pitch: land + leave, up: 0 };
     }
     const u = clamp((s - a.off) / (b.on - a.off), 0, 1);
-    const k = smooth(u) * 0.7 + u * 0.3;
+    const big = Math.min(1, b.gap / 0.5);
+    const k = smooth(u) * 0.75 + u * 0.25;
     const p = lerp(a.at, b.at, k);
-    p[2] += 0.055 * Math.sin(Math.PI * Math.pow(u, 0.8));
-    return { at: p, toe: a.toe + (close(b.toe, a.toe) - a.toe) * smooth(u), pitch: mix(0.62, -0.3, smooth(clamp(u * 1.15, 0, 1))) };
+    p[2] += (0.018 + 0.045 * big) * Math.sin(Math.PI * Math.pow(u, 0.75));
+    // The toes trail, clear the floor in the middle, and come up for the heel.
+    const pitch = TOES * big * (1 - ramp(u, 0, 0.62)) - 0.32 * ramp(u, 0.45, 0.94);
+    return { at: p, toe: a.toe + (close(b.toe, a.toe) - a.toe) * smooth(u), pitch, up: Math.sin(Math.PI * u) };
+  }
+
+  /** How high the hips can be: over the leg that carries them, which is nearly
+   *  straight. So they rise over the standing foot and dip between steps. */
+  _height(s, way, side) {
+    // Taken a little before and after as well: a body does not drop.
+    let z = 0;
+    for (const [k, w] of [[-0.24, 0.11], [-0.12, 0.23], [0, 0.32], [0.12, 0.23], [0.24, 0.11]]) z += w * this._over(clamp(s + k * this.step, 0, this.length), way, side);
+    return z;
+  }
+  _over(s, way, side) {
+    const [cx, cy] = this.at(s);
+    const [x, y] = [cx - Math.sin(way) * side * 0.024, cy + Math.cos(way) * side * 0.024];
+    const feet = [this._foot(0, s), this._foot(1, s)];
+    let sum = Math.exp(-SOFT * (HIP + 0.006));
+    feet.forEach((f, i) => {
+      const side = i ? -SOCKET[1] : SOCKET[1];
+      const hip = [x + Math.cos(way) * SOCKET[0] - Math.sin(way) * side, y + Math.sin(way) * SOCKET[0] + Math.cos(way) * side];
+      const a = rolled(f.at, f.toe, f.pitch);
+      const flat = Math.hypot(a[0] - hip[0], a[1] - hip[1]);
+      const z = a[2] + Math.sqrt(Math.max(0.2, (LEG * 0.99) ** 2 - flat * flat)) - SOCKET[2] + 0.07 * f.up;
+      sum += Math.exp(-SOFT * z);
+    });
+    return -Math.log(sum) / SOFT;
   }
 
   /**
@@ -186,21 +220,22 @@ export class Walk {
     const [x, y] = this.at(s);
     const [l, r] = [this._foot(0, s), this._foot(1, s)];
     // One turn of the cycle is two steps; a left foot lands at a peak.
-    const phase = (Math.PI * (s - (L - 0.42 - 0.4 * D))) / D;
+    const phase = (Math.PI * (s - (L - 0.42 - AHEAD * D))) / D;
     const cycle = Math.cos(phase) * going;
     let way = this.heading(s);
     // Turn on the spot first, if the way lies behind.
     way = mix(this.first, way, ramp(s, 0, 0.3));
     const side = Math.sin(phase) * going;
-    const hips = [x, y, HIP - 0.026 - 0.012 * going + 0.014 * Math.cos(2 * phase) * going * -1];
     // Weight goes over the foot that is down.
-    hips[0] -= Math.sin(way) * side * 0.018;
-    hips[1] += Math.cos(way) * side * 0.018;
+    const hips = [x - Math.sin(way) * side * 0.024, y + Math.cos(way) * side * 0.024, 0];
+    hips[2] = this._height(s, way, side);
+    // Into a bend the shoulders and the eyes go first.
+    const soon = close(this.heading(Math.min(L, s + 0.35)), way) - way;
     const pose = {
       hips,
-      hip: [way - 0.1 * cycle, 1.5, 0.035 * side],
-      back: [way + 0.09 * cycle, 1.47 - 0.035 * going, -0.02 * side],
-      look: [way, 1.36, 0],
+      hip: [way - 0.085 * cycle, 1.53, 0.05 * side],
+      back: [way + 0.075 * cycle + 0.2 * soon, 1.525 - 0.035 * going, -0.03 * side],
+      look: [way + 0.55 * soon, 1.36, 0],
       nod: up.nod,
       way,
     };

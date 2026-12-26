@@ -19,11 +19,11 @@ OUT = Path(__file__).resolve().parents[2] / "js/render/player-data.js"
 TALL = 1.79
 FACE = dict(
     mouth__mouth_angles_up=0.45, mouth__mouth_scale_horiz_incr=0.35, mouth__mouth_upperlip_volume_incr=0.35, mouth__mouth_lowerlip_volume_incr=0.3, mouth__mouth_laugh_lines_in=0.4,
-    eyebrows__eyebrows_trans_down=0.2, eyebrows__eyebrows_angle_down=0.3, face__eye_left_opened_up=0.2,
+    eyebrows__eyebrows_trans_down=0.2, eyebrows__eyebrows_angle_down=0.3, face__eye_left_opened_up=-0.12,
     cheek__l_cheek_bones_incr=0.35, cheek__l_cheek_inner_decr=0.35, cheek__l_cheek_volume_decr=0.2,
     chin__chin_width_incr=0.3, chin__chin_prominent_incr=0.25, chin__chin_bones_incr=0.3,
     nose__nose_width2_incr=0.25, nose__nose_hump_incr=0.2, nose__nose_scale_vert_decr=0.15,
-    head__head_scale_depth_decr=0.25, head__head_square=0.15, neck__neck_scale_horiz_incr=0.3, neck__neck_scale_vert_decr=0.35,
+    head__head_scale_depth_decr=0.1, head__head_oval=0.3, neck__neck_scale_horiz_incr=0.3, neck__neck_scale_vert_decr=0.35,
 )
 rng = np.random.default_rng(7)
 
@@ -81,7 +81,7 @@ BASE = {
 }
 TRIM = dict(
     torso__torso_scale_horiz_decr=0.3, torso__torso_vshape_decr=0.35, torso__torso_muscle_pectoral_decr=0.4, torso__torso_muscle_dorsi_decr=0.5,
-    armslegs__l_upperarm_muscle_decr=0.4, armslegs__l_upperarm_shoulder_muscle_decr=0.5, armslegs__l_lowerarm_muscle_decr=0.2,
+    armslegs__l_upperarm_muscle_decr=0.7, armslegs__l_upperarm_shoulder_muscle_decr=0.8, armslegs__l_lowerarm_muscle_decr=0.35,
 )
 
 
@@ -105,11 +105,11 @@ OTHERS = {
     ),
     "league": (
         BASE | {"macrodetails/caucasian-male-young": 1.0, "macrodetails/caucasian-male-old": 0.0},
-        dict(head__head_oval=0.6, chin__chin_width_decr=0.5, chin__chin_height_incr=0.25, nose__nose_point_up=0.45, nose__nose_width2_incr=-0.4, nose__nose_hump_incr=-0.2, cheek__l_cheek_volume_decr=0.3, mouth__mouth_scale_horiz_incr=-0.3, eyebrows__eyebrows_angle_down=-0.4),
+        dict(head__head_oval=0.35, chin__chin_width_decr=0.5, chin__chin_height_incr=0.25, nose__nose_point_up=0.45, nose__nose_width2_incr=-0.4, nose__nose_hump_incr=-0.2, cheek__l_cheek_volume_decr=0.3, mouth__mouth_scale_horiz_incr=-0.3, eyebrows__eyebrows_angle_down=-0.4),
     ),
     "pro": (
         BASE | {"macrodetails/caucasian-male-young": 0.3, "macrodetails/caucasian-male-old": 0.0, "macrodetails/asian-male-young": 0.4, "macrodetails/african-male-young": 0.3},
-        dict(head__head_square=0.2, chin__chin_prominent_incr=0.2, mouth__mouth_lowerlip_volume_incr=0.2),
+        dict(head__head_round=0.2, chin__chin_prominent_incr=0.2, mouth__mouth_lowerlip_volume_incr=0.2),
     ),
     "deep": (
         BASE | {"macrodetails/caucasian-male-young": 0.15, "macrodetails/caucasian-male-old": 0.1, "macrodetails/african-male-young": 0.75},
@@ -463,7 +463,7 @@ wrist = sided(c.p, "fore", "hand")
 c = c.clip(np.where(a > 0.3, 1.0 - wrist, 1.0))
 a = c.w[:, [ID[b + s] for s in "LR" for b in ("arm", "fore", "hand")]].sum(1)
 wrist = np.where(a > 0.3, sided(c.p, "fore", "hand"), -9)
-full = 0.006 + 0.0065 * step(a, 0.1, 0.8)
+full = 0.005 + 0.004 * step(a, 0.1, 0.8)
 full = full * np.where(wrist > 0, np.interp(wrist, [0, 0.6, 0.72, 0.78, 0.8, 1], [1, 1.1, 1.15, 0.8, 0.35, 0.35]), 1)
 full = full * np.interp(c.p[:, 2], [1.40, 1.5, 1.6], [1, 0.4, 0.2])
 ease(c, full)
@@ -562,24 +562,29 @@ eye = {s: P[sorted({i for f in quads[f"helper-{s.lower()}-eye"] for i in f})].me
 print("head", len(c.p), len(c.t), "eyes", eye["L"].round(4), c.p.min(0).round(3), c.p.max(0).round(3))
 head_ = c
 
-# Hair, cut short at the sides and longer on top. The scalp itself is raised,
-# so there is no edge to see; the shader mixes hair into skin along the line.
+# Where hair grows. The scalp takes its colour from this; the hair itself grows
+# out of a finer patch of it, in js/render/hair.js, which also does the cut.
 turn = np.degrees(np.arctan2(np.abs(c.p[:, 1]), c.p[:, 0] - 0.03))
-line = np.interp(turn, [0, 22, 38, 48, 56, 62, 70, 80, 100, 112, 128, 180], [1.752, 1.752, 1.741, 1.722, 1.698, 1.669, 1.662, 1.668, 1.668, 1.652, 1.624, 1.604])
+line = np.interp(turn, [0, 22, 38, 48, 56, 62, 70, 80, 100, 112, 128, 180], [1.747, 1.75, 1.746, 1.73, 1.704, 1.67, 1.658, 1.668, 1.668, 1.652, 1.624, 1.604])
 is_ear = touched("ears/l-ear-scale-incr", "ears/r-ear-scale-incr")
 is_lip = touched("mouth/mouth-upperlip-volume-incr", "mouth/mouth-lowerlip-volume-incr")
-ear = step(is_ear[c.src], 0.2, 0.4) * step(np.abs(c.p[:, 1]), 0.0755, 0.079) * step(c.p[:, 2], 1.722, 1.708)
+ear = step(is_ear[c.src], 0.3, 0.55) * step(np.abs(c.p[:, 1]), 0.0765, 0.081) * step(c.p[:, 2], 1.708, 1.694)
 # Nothing sprouts out of the ears themselves, but hair grows right up to them.
 hair = np.clip((c.p[:, 2] - line) / 0.02, -0.5, 1) * (1 - ear) - 0.5 * ear
 hair = c.smooth(1, 0.5, values=hair)
-top = step(c.p[:, 2], 1.715, 1.775)
-fore = step(c.p[:, 0], 0.05, 0.13)
-clump = noise(c.p * [0.5, 1, 1] + 3, 0.02) + 0.5 * noise(c.p * [0.5, 1, 1] + 3, 0.009, 1)
-thick = np.clip(hair, 0, 1) * (0.006 + 0.013 * top + 0.007 * top * fore) * (1 + 0.22 * clump)
 n = c.normals()
 n = c.smooth(4, 0.6, values=n)
 n /= np.linalg.norm(n, axis=1, keepdims=True)
-c.p = c.p + n * thick[:, None] + np.array([0.004, 0, 0.004]) * (top * fore * np.clip(hair, 0, 1))[:, None]
+scalp = Cloth(c.t[(hair[c.t] > -0.3).all(1)], c.p, c.w)
+scalp.root = c.src[scalp.src]  # which points of the body these are
+scalp.w = scalp.w
+grow = np.stack([hair[scalp.src], *n[scalp.src].T], 1)
+scalp.tone = np.concatenate([grow, np.eye(len(scalp.p))], 1)  # carried through the split
+scalp.split()
+grow, mixing = scalp.tone[:, :4], scalp.tone[:, 4:]
+grow[:, 1:] /= np.linalg.norm(grow[:, 1:], axis=1, keepdims=True)
+print("scalp", len(scalp.p), len(scalp.t))
+c.p = c.p + n * (0.0012 * np.clip(hair, 0, 1))[:, None]
 c.tone = 0.45 + 0.55 * light
 c.aux = hair
 c.lips = is_lip[c.src]
@@ -720,7 +725,9 @@ for name, d in drift.items():
     m *= 1 - np.clip(W_[:, [ID["handL"], ID["handR"]]].sum(1) * 2, 0, 1)[:, None]
     size = np.abs(m).max() / 127
     print(name, "up to", (np.abs(m).max() * 100).round(1), "cm")
-    others[name] = {"unit": float(size), "d": pack(np.round(m / size), "i1")}
+    h = mixing @ d[scalp.root]
+    fine = np.abs(h).max() / 127
+    others[name] = {"unit": float(size), "d": pack(np.round(m / size), "i1"), "hairUnit": float(fine), "hair": pack(np.round(h / fine), "i1")}
 out = {
     "unit": UNIT,
     "count": len(P_),
@@ -732,8 +739,14 @@ out = {
     "weights": pack(w4, "u1"),
     "paint": pack(np.stack([np.round(tone * 255), mat, np.round(np.clip(aux, 0, 1) * 255), np.round(free * 255)], 1), "u1"),
     "index": pack(T_, "<u2"),
+    "scalp": {
+        "p": pack(np.round(scalp.p / UNIT), "<i2"),
+        "grow": pack(np.round(np.clip(grow, -1, 1) * 127), "i1"),  # how far inside the hairline, and which way is out
+        "head": pack(np.round(np.clip(scalp.w[:, ID["head"]], 0, 1) * 255), "u1"),  # the rest hangs on the neck
+        "index": pack(scalp.t, "<u2"),
+    },
     "others": others,
 }
-note = "/** The people in the game: mesh, bones and weights, written by\n *  tools/player/build.py. Body: MakeHuman, released as CC0 (see\n *  js/render/player.LICENSE.txt). The clothes and hair are made for this game. */\n"
+note = "/** The people in the game: mesh, bones and weights, written by\n *  tools/player/build.py. Body: MakeHuman, released as CC0 (see\n *  js/render/player.LICENSE.txt). The clothes are made for this game. */\n"
 OUT.write_text(note + "export default " + json.dumps(out, separators=(",", ":")).replace('","', '",\n"') + ";\n")
 print(len(P_), "points", len(T_), "triangles", OUT.stat().st_size // 1024, "KB")
