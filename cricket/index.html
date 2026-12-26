@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Middle Stump Cricket</title>
+<meta name="claude:search" content="A 3D cricket batting game for phones, held upright. Swipe to hit each ball: the direction, length and timing of the swipe choose the shot, and real ball physics decide what happens. Pick from sixteen countries, pitches, weather and bowlers, then watch each hit from television cameras. Also known as a swipe cricket or T20 batting game.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0f1a14">
+<meta name="description" content="Swipe-to-hit cricket with real ball physics, sixteen countries and television cameras.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Middle Stump">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="frame">
+  <canvas id="ground" aria-label="Cricket ground"></canvas>
+  <canvas id="swipe" aria-hidden="true"></canvas>
+  <div id="shade" aria-hidden="true"></div>
+
+  <!-- ============================ in play ============================ -->
+  <div id="hud" hidden>
+    <header id="board">
+      <div id="b-team"><img id="b-flag" alt=""><b id="b-code"></b></div>
+      <div id="b-score"><b id="b-runs">0</b><span id="b-wkts">/0</span></div>
+      <div id="b-side"><span id="b-overs">0.0</span><small id="b-of"></small></div>
+      <button id="b-pause" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg></button>
+    </header>
+    <div id="chase" hidden></div>
+    <div id="strip"><span id="over"></span><span id="cond"></span></div>
+    <figure id="map" aria-label="Where the fielders are"></figure>
+    <div id="ball-info" hidden><b id="bi-speed"></b><span id="bi-kind"></span></div>
+    <div id="timing" hidden><b></b><i><u></u></i></div>
+    <div id="hint" hidden></div>
+    <div id="tools">
+      <button id="t-back" data-foot="back" hidden>Back foot</button>
+      <button id="t-front" data-foot="front" hidden>Front foot</button>
+      <button id="t-loft" aria-pressed="false" hidden>Loft</button>
+      <button id="t-leave">Leave</button>
+      <button id="t-next" hidden>Next ball</button>
+    </div>
+    <section id="net" hidden aria-label="Choose the next ball"></section>
+  </div>
+
+  <!-- ============================ television =========================== -->
+  <div id="tv" hidden>
+    <div id="tag" hidden></div>
+    <div id="third" hidden><b></b><span></span></div>
+    <div id="lbw" hidden></div>
+    <div id="skip">Tap to skip</div>
+  </div>
+  <div id="splash" hidden><b></b><span></span></div>
+  <div id="wipe" aria-hidden="true"><i></i><i></i><i></i></div>
+
+  <!-- ============================== menus ============================= -->
+  <main id="menu"></main>
+  <div id="veil"><div><svg viewBox="0 0 60 60" aria-hidden="true"><path d="M17 16v34M30 16v34M43 16v34"/><path class="bail" d="M15 11.500h13M32 11.500h13"/></svg><p id="veil-text">Rolling the pitch</p></div></div>
+</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

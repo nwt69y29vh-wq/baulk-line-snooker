@@ -2,6 +2,9 @@
 
 **Play it: https://nwt69y29vh-wq.github.io/baulk-line-snooker/**
 
+(There is a second game in this repository: [Middle Stump Cricket](cricket/README.md),
+in the `cricket` folder. The two share nothing at run time.)
+
 A 3D snooker game for phones and desktop browsers. Plain HTML, CSS and
 JavaScript modules, with Three.js for drawing. There is no build step.
 

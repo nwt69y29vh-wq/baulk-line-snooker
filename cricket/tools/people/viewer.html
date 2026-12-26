@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<!-- Turntable for the figures. Serve the cricket folder and open tools/people/viewer.html -->
+<meta charset="utf-8"><title>Figures</title>
+<style>html,body{margin:0;background:#1b1c1f}canvas{display:block}</style>
+<script type="module">
+import * as THREE from "../../vendor/three.min.js";
+import { Person } from "../../js/render/people.js";
+import { STAND, pose } from "../../js/render/rig.js";
+window.THREE = THREE;
+const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+r.setSize(innerWidth, innerHeight);
+r.shadowMap.enabled = true;
+r.shadowMap.type = THREE.PCFShadowMap;
+r.toneMapping = THREE.ACESFilmicToneMapping;
+r.toneMappingExposure = 1;
+document.body.append(r.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color("#25272b");
+const env = new THREE.Scene();
+env.background = new THREE.Color("#5d6570");
+const pm = new THREE.PMREMGenerator(r);
+scene.environment = pm.fromScene(env).texture;
+scene.environmentIntensity = 0.7;
+const sun = new THREE.DirectionalLight("#fff3e0", 3.2);
+sun.position.set(3, 6, 4);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4 });
+sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02;
+scene.add(sun);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.MeshStandardMaterial({ color: "#3a3c40" }));
+floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+const cam = new THREE.PerspectiveCamera(26, innerWidth / innerHeight, 0.05, 100);
+const kit = { skin: "#7a4a2c", hair: "#17110d", shirt: "#e8e6df", trouser: "#e6e3da", trim: "#e8e6df", stripe: "#1d3a8a", shell: "#121c40", cap: "#121c40", hat: "#ece9e0", beard: 0.8, band: 0 };
+window.V = { scene, cam, r, Person, STAND, pose, kit, people: [],
+  add(role, p, x = 0, yaw = 0, lite = false, k = {}) { const q = new Person(role, { ...kit, ...k }, { lite }); q.group.position.x = x; q.group.rotation.y = yaw; scene.add(q.group); q.set(p); this.people.push(q); return q; },
+  shot(pos, at, fov = 26) { cam.fov = fov; cam.updateProjectionMatrix(); cam.position.set(...pos); cam.lookAt(...at); r.render(scene, cam); },
+};
+window.ready = true;
+</script>
