@@ -1,9 +1,9 @@
 # Middle Stump Cricket
 
-A 3D cricket batting game for phones, held upright. One swipe plays the shot:
-its direction, length and timing are read, the batter picks the stroke that
-suits the ball, and real ball physics decide what happens next. Then the
-television cameras take over.
+A cricket batting game for phones, held upright, seen as on television: a fixed
+camera, front on to the batter. One swipe plays the shot: its direction, length
+and timing are read, the batter picks the stroke that suits the ball, and real
+ball physics decide what happens next. Then the other cameras take over.
 
 Plain HTML, CSS and JavaScript modules, with Three.js for drawing. There is no
 build step, and the folder does not depend on anything outside itself.
@@ -43,15 +43,16 @@ the game.
     js/game/shots.js        the twenty shots, and the choice between them
     js/game/batting.js      from swipe to swing; lbw, bowled, pads
     js/game/fielding.js     fields, catches, stops, throws, running
+    js/game/strokes.js      the strokes that have been drawn, and where each meets
+                            the ball
     js/game/umpire.js       one passage of play from all of the above
     js/game/match.js        innings, targets, results, the world tour
     js/game/teams.js        the countries
     js/game/words.js        a line for every ball
-    js/render/rig.js        poses to bones, by inverse kinematics
-    js/render/stances.js    how cricketers move
-    js/render/people.js     the figures and their cloth
-    js/render/people-data.js  body and kit (made by tools/people)
-    js/render/cast.js       everybody on the field at a given moment
+    js/render/sprites.js    draws the players from their sheets, in any kit and
+                            any light
+    js/render/sprites-data.js  where each picture is (made by tools/sprites)
+    js/render/cast.js       which picture of everybody belongs at a given moment
     js/render/field.js      grass, strip, creases, stumps, rope, boards
     js/render/venue.js      stands, crowd, trees, hills, floodlights, screens
     js/render/sky.js        sun, sky, clouds, rain, shadows
@@ -62,11 +63,9 @@ the game.
     js/ui/options.js        every choice in the menus, in one list
     js/ui/ui.js, input.js   menus, scoreboard, swipes
     sw.js                   offline cache; list new files here
-    tools/people/build.py   makes the figures. Needs numpy, fast-simplification
-                            and the data folder of MakeHuman:
-                            python3 -I tools/people/build.py <makehuman/data>
-    tools/people/*.html     a turntable, and one ball at one ground, for looking at
-    tools/crowd/build.mjs   draws the spectators (needs Playwright)
+    tools/offline-list.py   writes the list of files into sw.js
+    tools/figures/build.py  makes the body and the kit that are drawn
+    tools/sprites/          moves them, dresses them, and draws the sheets
 
 ## Physics
 
@@ -93,7 +92,47 @@ Difficulty changes the bowling, the fielding, how much timing error a batter can
 absorb, and how fast the clock runs while the ball is on its way: 60%, 75% or
 real time. It never changes the physics.
 
+## The players
+
+Every player is a sequence of pictures, 1,200 in all, drawn beforehand with
+Blender's path tracer: skin, cloth, leather and willow under one sun and an open
+sky.
+
+- **Movement.** Batting is built from its mechanics (`tools/sprites/moves.mjs`):
+  the weight loads on the back foot, the stride lands before the hands come
+  down, hips turn ahead of shoulders and shoulders ahead of the bat, and the
+  finish settles over a braced front leg. Feet that are down do not slide.
+  Running, walking and throwing are recordings of people, from the CMU motion
+  capture library. Shirts and trousers are simulated as cloth on top.
+- **Colour and light.** A picture stores light, not colour: sun in red, sky in
+  blue. A second sheet says what each point is made of. The game puts them
+  together with a team's colours and the light of the hour, so one set of
+  drawings does for sixteen countries, two kits, every skin, and day, evening
+  and night. Shadows are the figure's own outline laid along the ground.
+- **What you see is what is hit.** The simulation meets the ball where the
+  drawn stroke does, or as near as the ball allows, and the pads it can strike
+  are the ones in the picture. The batter moves across to the line with his
+  stride.
+- **Memory.** Only the strokes that this ball could call for are kept ready.
+  The bowler walks back while they are fetched.
+
+To change them (Node, and Python with bpy, numpy, scipy, pillow, OpenEXR):
+
+    python3 -I tools/figures/build.py <makehuman/data>
+    node tools/sprites/sequences.mjs <cmu-mocap/data> jobs
+    for j in jobs/*_*.json; do python tools/sprites/draw.py $j drawn; done
+    python tools/sprites/pack.py drawn jobs
+    python tools/offline-list.py
+
+`tools/sprites/look.py` shows drawn frames in a kit. All of it takes about an
+hour on four cores.
+
 ## Television
+
+During the delivery there is one camera, high behind the bowler's arm on a long
+lens, and it does not move. After contact it pans with the ball, then the
+director cuts to others: from the far end, square, above, on the rope, on the
+fielder under the catch, the umpire, the crowd.
 
 The whole passage of play is worked out at the moment of contact and everything
 on the field is a function of time, so the director knows what is coming, and
@@ -102,7 +141,10 @@ slow motion and replays cost nothing.
 ## Licences
 
 Three.js is MIT (`vendor/three.LICENSE`). The body of the figures comes from
-MakeHuman, CC0 (`js/render/people.LICENSE.txt`). Flags are from flag-icons, MIT
+MakeHuman, CC0 (`img/figures.LICENSE.txt`). Some movement comes from the CMU
+Graphics Lab Motion Capture Database (mocap.cs.cmu.edu), free for all uses; it was
+created with funding from NSF EIA-0196217. The spectators in
+`img/crowd.webp` were drawn from the same figures. Flags are from flag-icons, MIT
 (`img/flags/LICENSE.txt`); the West Indies picture was drawn for this game. Applause
 was recorded by people who released it as CC0, named in
 `js/audio/claps-data.js`. Archivo is under the SIL Open Font License

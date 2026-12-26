@@ -1,157 +1,52 @@
 /**
- * cast.js: everybody on the field, the bat and the ball. Given a passage of
- * play and a moment on its clock (0 is the ball leaving the bowler's hand),
- * puts everyone where they are at that moment. Because it is a function of time
- * alone, replays and slow motion cost nothing extra.
+ * cast.js: everybody on the field and the ball. Given a passage of play and a
+ * moment on its clock (0 is the ball leaving the bowler's hand), decides which
+ * drawing of each player belongs there. What it shows is a function of time
+ * alone, so replays and slow motion cost nothing extra.
  */
 import * as THREE from "../../vendor/three.min.js";
-import { BALL, BAT, CREASE, PITCH } from "../config.js";
+import { BALL, CREASE, PITCH } from "../config.js";
+import { flipP } from "../game/batting.js";
 import { runTime } from "../game/fielding.js";
-import { ballAt } from "../game/umpire.js";
+import { STROKES } from "../game/strokes.js";
 import { TEAMS } from "../game/teams.js";
-import { add, clamp, cross, lerp3, mix, ramp, seeded, smooth, unit } from "../core/vec.js";
-import { Person } from "./people.js";
-import { STAND, blendPose, newBones, solve } from "./rig.js";
-import * as S from "./stances.js";
-import { badge, glow, leather, patch, willow } from "./textures.js";
+import { ballAt } from "../game/umpire.js";
+import { clamp, cross, mix, ramp, smooth, unit } from "../core/vec.js";
+import { Figure, NOTES, palette } from "./sprites.js";
+import { glow, leather, patch } from "./textures.js";
 
-const RUNS = { fast: 6.4, leftfast: 6.2, medium: 5.6, slow: 4.8, offspin: 2.5, legspin: 2.9, leftarm: 2.5 };
-const shifted = (p, dx, dz) => {
-  const o = { ...p };
-  for (const k of ["hips", "footL", "footR", "handL", "handR"]) o[k] = [p[k][0] + dx, p[k][1], p[k][2] + dz];
-  return o;
-};
+const PACE = { fast: 6.6, leftfast: 6.4, medium: 5.8, slow: 5.0, offspin: 2.3, legspin: 2.6, leftarm: 2.3 };
+/** Ground covered in one turn of the drawn run, and of the drawn walk. */
+const STRIDE = 2.79;
+const STROLL = 1.51;
+/** Seconds before release at which the run-up turns into the leap. */
+const LEAP = 0.62;
 const face = (dx, dz) => Math.atan2(dx, dz);
-
-/** Colours for one player. */
-export function colours(teamKey, kit, who, role) {
-  const t = TEAMS[teamKey];
-  const k = t.kit;
-  const w = kit === "whites";
-  const base = { skin: who.skin, hair: who.hair, beard: who.beard, shell: k.shell, cap: k.shell, badge2: k.trim, hat: "#eeebe1", stripe: w ? k.shirt : k.stripe, band: w ? 0 : 1, shoe: "#ecebe7" };
-  if (role === "umpire") return { ...base, shirt: w ? "#f0efe9" : "#c23a3f", trouser: "#1c1e24", trim: w ? "#f0efe9" : "#1c1e24", stripe: "#1c1e24", band: 0, hat: "#f1efe6", shoe: "#22242a" };
-  if (w) return { ...base, shirt: "#efede6", trouser: "#eae7dd", trim: "#efede6", pad: "#ece9df", glove: "#eeece6", mitt: "#e6e2d6" };
-  return { ...base, shirt: k.shirt, trouser: k.trouser, trim: k.trim, pad: k.shell, glove: "#eeece6", mitt: k.trim, hat: k.shell };
-}
-
-function batMesh(accent) {
-  // handle, shoulders and blade as one body of revolution-less rings
-  const ring = [];
-  const N = 16;
-  const sec = (s, half, front, back, spine, round) => {
-    const o = [];
-    for (let i = 0; i < N; i++) {
-      const a = (i / N) * Math.PI * 2;
-      const c = Math.cos(a);
-      const n = Math.sin(a);
-      const sq = (v) => Math.sign(v) * Math.pow(Math.abs(v), round);
-      let f = n > 0 ? sq(n) * front : sq(n) * back;
-      if (n < 0) f -= spine * Math.pow(1 - Math.abs(c), 1.4); // the swell behind
-      o.push([s, sq(c) * half, f]);
-    }
-    ring.push(o);
-  };
-  const H = BAT.half;
-  sec(BAT.butt - 0.002, 0.004, 0.004, 0.004, 0, 1);
-  sec(BAT.butt, 0.0185, 0.0185, 0.0185, 0, 1);
-  sec(BAT.butt + 0.02, 0.0175, 0.0175, 0.0175, 0, 1);
-  sec(BAT.blade - 0.03, 0.0165, 0.016, 0.0165, 0, 1);
-  sec(BAT.blade - 0.012, 0.019, 0.0165, 0.018, 0, 0.95);
-  sec(BAT.blade + 0.012, 0.036, 0.017, 0.016, 0.006, 0.7);
-  sec(BAT.blade + 0.045, H - 0.003, 0.019, 0.014, 0.012, 0.5);
-  sec(BAT.blade + 0.1, H, 0.021, 0.014, 0.018, 0.42);
-  sec(BAT.sweet - 0.12, H, 0.022, 0.018, 0.026, 0.42);
-  sec(BAT.sweet, H, 0.022, 0.02, 0.031, 0.42);
-  sec(BAT.toe - 0.05, H, 0.021, 0.016, 0.02, 0.42);
-  sec(BAT.toe - 0.008, H - 0.004, 0.018, 0.012, 0.01, 0.45);
-  sec(BAT.toe, H - 0.014, 0.01, 0.006, 0.002, 0.5);
-  const pos = [];
-  const uv = [];
-  const idx = [];
-  const col = [];
-  ring.forEach((r, j) => r.forEach((p) => {
-    // blade along -y so that the texture's top is at the shoulders
-    pos.push(p[1], -p[0], p[2]);
-    const v = clamp((p[0] - BAT.blade) / (BAT.toe - BAT.blade));
-    uv.push(p[1] / (2 * H) + 0.5, 1 - v);
-    const grip = j < 4;
-    col.push(...(grip ? [0.05, 0.055, 0.065] : j === 4 ? [0.5, 0.42, 0.3] : [1, 1, 1]));
-  }));
-  for (let j = 0; j < ring.length - 1; j++) for (let i = 0; i < N; i++) {
-    const [a, b, c, d] = [j * N + i, j * N + ((i + 1) % N), (j + 1) * N + i, (j + 1) * N + ((i + 1) % N)];
-    idx.push(a, b, c, b, d, c);
-  }
-  const last = (ring.length - 1) * N;
-  for (let i = 1; i < N - 1; i++) idx.push(last, last + i, last + i + 1), idx.push(0, i + 1, i);
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
-  g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  // Only the face wears the sticker: the back samples plain wood lower down.
-  const nr = g.attributes.normal;
-  const u2 = g.attributes.uv;
-  for (let i = 0; i < nr.count; i++) if (nr.getZ(i) < 0.2) u2.setY(i, 0.05 + u2.getY(i) * 0.38);
-  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: willow(accent, "TIMBER"), vertexColors: true, roughness: 0.52, side: THREE.DoubleSide }));
-  m.castShadow = true;
-  m.receiveShadow = true;
-  m.matrixAutoUpdate = false;
-  return m;
-}
-/** Lay the bat's mesh along a bat (see physics/bat.js). */
-function layBat(mesh, b, flip = 1) {
-  // mesh x across the blade, y against it, z out of the face; `flip` undoes a
-  // left-hander's mirror so that the lettering still reads
-  const x = cross(b.n, b.d).map((v) => v * flip);
-  mesh.matrix.set(x[0], -b.d[0], b.n[0], b.o[0], x[1], -b.d[1], b.n[1], b.o[1], x[2], -b.d[2], b.n[2], b.o[2], 0, 0, 0, 1);
-  mesh.matrixWorldNeedsUpdate = true;
-}
+const near = (a, b) => b + Math.atan2(Math.sin(a - b), Math.cos(a - b));
 
 export class Cast {
-  constructor(scene, { batting, bowling, kit, ballKind, squads, side, lite, look }) {
-    this.scene = scene;
+  constructor(scene, { batting, bowling, kit, ballKind, squads, side, look, library }) {
     this.group = new THREE.Group();
     scene.add(this.group);
-    this.kit = kit;
-    this.side = side;
-    this.batting = batting;
-    this.bowling = bowling;
-    this.squads = squads;
+    Object.assign(this, { side, batting, bowling, kit, squads, library, look });
     this.texts = [];
-    this.lite = lite;
-    const person = (role, team, who, opt, print) => {
-      const c = colours(team, kit, who, role === "umpire" ? "umpire" : role);
-      if (print) {
-        const t = TEAMS[team];
-        c.badge = badge({ name: t.name, code: t.code, number: who.number, ink: t.kit.ink, whites: kit === "whites", accent: kit === "whites" ? t.kit.shirt : t.kit.trim });
-        this.texts.push(c.badge);
-      }
-      const p = new Person(role, c, opt);
-      p.mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1, 0), 2.4);
-      p.mesh.frustumCulled = true;
-      this.group.add(p.group);
-      return p;
-    };
-    const [A, B] = [squads[batting], squads[bowling]];
-    this.striker = person("batter", batting, A[0], {}, true);
-    this.partner = person("batter", batting, A[1], { lite: true }, true);
-    this.bat = batMesh(TEAMS[batting].accent);
-    this.striker.group.add(this.bat);
-    this.bat2 = batMesh(TEAMS[batting].accent);
-    this.partner.group.add(this.bat2);
-    this.bowlers = new Map();
-    this.person = person;
-    this.keeper = person("keeper", bowling, B[1], { lite }, true);
-    this.men = [];
-    for (let i = 0; i < 9; i++) this.men.push(person(i % 3 === 1 ? "fielderHat" : "fielderCap", bowling, B[2 + i], { lite: true }, i < 9));
-    const u = { skin: "#c08a62", hair: "#8a8783", beard: 0 };
-    this.umpires = [person("umpire", bowling, u, { lite: true }), person("umpire", bowling, { ...u, skin: "#8f5a38" }, { lite: true })];
+    const [A, B] = [TEAMS[batting], TEAMS[bowling]];
+    const add = (team, who, role, o) => new Figure(this.group, library, palette(team, kit, who, role), o);
+    const [a, b] = [squads[batting], squads[bowling]];
+    this.striker = add(A, a[0], "batter");
+    this.echo = add(A, a[0], "batter", { shadow: false }); // the drawing just left, fading
+    this.partner = add(A, a[1], "batter");
+    this.keeper = add(B, b[1], "keeper");
+    this.men = b.slice(2, 11).map((w, i) => add(B, w, i % 3 === 1 ? "white hat" : "fielder"));
+    this.bowler = add(B, b[0], "bowler");
+    const u = { skin: "#cc9871", hair: "#8a8783" };
+    this.umpires = [add(B, u, "umpire"), add(B, { ...u, skin: "#a56c47" }, "umpire")];
+    this.everyone = [this.striker, this.partner, this.keeper, ...this.men, this.bowler, ...this.umpires];
 
     /* the ball */
     const l = leather(ballKind);
     this.texts.push(l.map, l.bump);
-    this.ball = new THREE.Mesh(new THREE.SphereGeometry(BALL.r, 28, 20), new THREE.MeshStandardMaterial({ map: l.map, bumpMap: l.bump, bumpScale: 1.2, roughness: ballKind === "red" ? 0.32 : 0.4, emissive: ballKind === "white" ? "#fff" : ballKind === "pink" ? "#ff2f7d" : "#000", emissiveIntensity: look.night ? 0.12 : 0.03 }));
+    this.ball = new THREE.Mesh(new THREE.SphereGeometry(BALL.r, 28, 20), new THREE.MeshStandardMaterial({ map: l.map, bumpMap: l.bump, bumpScale: 1.2, roughness: ballKind === "red" ? 0.32 : 0.4, emissive: ballKind === "white" ? "#fff" : ballKind === "pink" ? "#ff2f7d" : "#7a0c10", emissiveIntensity: look.night ? 0.12 : 0.05 }));
     this.ball.castShadow = true;
     this.group.add(this.ball);
     this.turned = new THREE.Quaternion();
@@ -160,75 +55,65 @@ export class Cast {
     const tg = new THREE.BufferGeometry();
     this.tailN = 14;
     tg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(this.tailN * 6), 3));
-    const ta = new Float32Array(this.tailN * 2).map((_, i) => 1 - Math.floor(i / 2) / (this.tailN - 1));
-    tg.setAttribute("fade", new THREE.BufferAttribute(ta, 1));
+    tg.setAttribute("fade", new THREE.BufferAttribute(new Float32Array(this.tailN * 2).map((_, i) => 1 - Math.floor(i / 2) / (this.tailN - 1)), 1));
     const ti = [];
     for (let i = 0; i < this.tailN - 1; i++) ti.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
     tg.setIndex(ti);
     this.tail = new THREE.Mesh(tg, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uC: { value: new THREE.Color({ red: "#ff8f7e", white: "#ffffff", pink: "#ff9cc4" }[ballKind]) }, uK: { value: 0.3 } }, vertexShader: "attribute float fade; varying float vF; void main() { vF = fade; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.); }", fragmentShader: "varying float vF; uniform vec3 uC; uniform float uK; void main() { gl_FragColor = vec4(uC, vF * vF * uK); }" }));
     this.tail.frustumCulled = false;
+    this.tail.renderOrder = 6;
     this.group.add(this.tail);
-
     // a bloom round the ball, for finding it against a crowd
     const halo = glow();
     this.texts.push(halo);
     this.halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: halo, transparent: true, depthWrite: false, opacity: 0.55, fog: false, color: "#fff" }));
     this.halo.visible = false;
+    this.halo.renderOrder = 6;
     this.group.add(this.halo);
 
-    /* soft dark patches under everybody's feet */
+    /* soft shade under everybody's feet, and under the ball */
     const soft = patch();
     this.texts.push(soft);
-    this.blobs = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ alphaMap: soft, color: "#000", transparent: true, opacity: 0.42, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 }), 18);
+    this.blobs = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ alphaMap: soft, color: "#000", transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 }), 20);
     this.blobs.frustumCulled = false;
-    this.blobs.renderOrder = 3;
-    this.blobs.position.y = 0.012;
+    this.blobs.renderOrder = 2;
+    this.blobs.position.y = 0.01;
     this.group.add(this.blobs);
-    this.bones = newBones();
-    this.luck = seeded(31);
-    this.hide = new Set();
-    this.setHand(side);
+    this.hiding = new Set();
   }
   setHand(side) {
     this.side = side;
-    this.striker.mirror(side < 0);
-    this.partner.mirror(false);
   }
-  get everyone() {
-    return [this.striker, this.partner, this.bowler, this.keeper, ...this.men, ...this.umpires].filter(Boolean);
-  }
+
+  /* ----------------------------------------------------- before the ball */
   /** Get a bowler ready: his run-up is worked out so the hand meets the ball. */
   setBowler(b, key) {
-    if (!this.bowlers.has(key)) {
-      const who = this.squads[this.bowling][[0, 10, 9, 8, 7, 6, 5][this.bowlers.size % 7]];
-      this.bowlers.set(key, this.person("bowler", this.bowling, who, { lite: this.lite }, true));
+    if (this.bowlerKey !== key) {
+      const i = Object.keys(PACE).indexOf(key);
+      this.bowler.colours(palette(TEAMS[this.bowling], this.kit, this.squads[this.bowling][[0, 10, 9, 8, 7, 6, 5][i % 7]], "bowler"));
     }
-    for (const [k, p] of this.bowlers) p.group.visible = k === key;
-    this.bowler = this.bowlers.get(key);
-    this.bowler.mirror(!!b.left);
+    this.bowlerKey = key;
     this.b = b;
-    this.kind = b.spin ? "spin" : "pace";
-    // Table of the run-up: distance and stride at each moment, from the start.
-    const v = RUNS[key] || 5.5;
+    this.act_ = b.spin ? "w_spin" : "w_pace";
+    this.gait = b.spin ? "w_walk" : "w_run";
+    const v = PACE[key] || 5.5;
+    const long = b.spin ? STROLL : STRIDE;
     const T = [];
-    let [s, ph, t] = [0, 0, 0];
+    let [s, t] = [0, 0];
     while (s < b.runup && t < 12) {
       const now = v * smooth(0.12 + t / 1.3);
-      T.push([s, ph, now]);
+      T.push([s, s / long]);
       s += now / 60;
-      ph += S.cadence(now) / 60;
       t += 1 / 60;
     }
-    this.run = { T, time: t, dist: s, phase: ph, v };
-    // Hand at release, in the action's own frame.
-    const p = S.actionAt(0, this.kind);
-    const j = solve(p, this.bones);
-    const d = unit([j.wristR[0] - j.elbowR[0], j.wristR[1] - j.elbowR[1], j.wristR[2] - j.elbowR[2]]);
-    this.hand0 = add(j.wristR, d, 0.1);
+    this.run = { T, time: t, dist: s, turns: s / long };
+    const n = NOTES[this.act_];
+    const i = n.t.indexOf(0);
+    this.hand0 = [n.hand[i][0], n.hand[i][1], n.hand[i][2] + n.go[i]];
   }
   /** Seconds from the start of the run-up to release. */
   get runTime() {
-    return this.run.time + S.LEAP;
+    return this.run.time + LEAP;
   }
   setMen(list) {
     this.field = list;
@@ -236,26 +121,49 @@ export class Cast {
     list.filter((m) => !m.keeper && !m.bowler).forEach((m, i) => this.where.set(m, this.men[i]));
     this.where.set(list.find((m) => m.keeper), this.keeper);
   }
-
+  /** Fetch what everybody will need, whatever the shot. */
+  core() {
+    const l = this.library;
+    l.pins = new Set(["b_tap", this.act_, this.gait, "k_squat", "f_run0", "r_run0"].map((n) => NOTES[n].sheet));
+    return this.library.need("b_tap", "b_front", this.act_, this.gait, "k_squat", "f_run0", "r_run0", "m_ready");
+  }
+  /** Fetch the strokes this ball could be met with. */
+  ready(strokes) {
+    return this.library.need(...strokes.map((n) => `s_${n}`), "b_leave", "b_out");
+  }
+  /** Fetch what a passage of play is going to need. */
+  expect(play) {
+    const l = [];
+    if (play.out) l.push("m_joy", "u_out", "b_out");
+    if (play.boundary || play.extra) l.push("u_stand");
+    if (play.field?.caught) l.push("m_catch", "m_low", "m_dive");
+    if (play.dropped) l.push("m_rue");
+    return this.library.need(...l);
+  }
   /** A new ball: nobody has moved yet. */
   begin(delivery) {
     this.delivery = delivery;
     const r = delivery.release;
     const m = this.b.left ? -1 : 1;
     this.origin = [r[0] - m * this.hand0[0], r[2] - this.hand0[2]];
-    this.rise = r[1] / this.hand0[1];
-    this.bowler.group.scale.set(m, this.rise, 1);
+    this.bowler.scale = r[1] / this.hand0[1];
+    // When and where a batter would expect to meet it, going forward or back.
+    const k = delivery.track;
+    const meetAt = (z) => k.when(CREASE - z) ?? 0.6;
+    this.guess = { front: meetAt(0.75), back: meetAt(0.05), x: (z) => flipP(k.at(meetAt(z)), this.side)[0] };
   }
 
+  /* -------------------------------------------------------- all at once */
   /**
    * Put everybody where they are.
    * @param {object} q  t: ball clock; play: from umpire.rule, or null while the
-   *   ball is on its way; stroke; lean; idle: seconds since the last ball;
-   *   leave; camera
+   *   ball is on its way; stroke; back: is he going back; idle: seconds since
+   *   the last ball; leave: when it was left (ball clock) or null; camera; pixels
    */
   show(q) {
     const { t, play = null, stroke = play?.stroke || null, camera } = q;
     this.q = q;
+    this.held = null;
     this.batters(q, stroke);
     this.bowl(t, play);
     this.fielders(t, play, q);
@@ -263,126 +171,189 @@ export class Cast {
     this.theBall(t, play, camera);
     this.ground();
   }
+  /** Pixels a metre takes up where a figure stands. */
+  grain(f) {
+    const c = this.q.camera;
+    const d = Math.hypot(c.position.x - f.at[0], c.position.y - 1, c.position.z - f.at[2]);
+    return (this.q.pixels || 800) / (2 * d * Math.tan((c.fov * Math.PI) / 360));
+  }
+  /** One of the figures drawn from five sides. */
+  small(f, base, t = 0, o = {}) {
+    const { dir, flip } = f.side(this.q.camera);
+    return f.show(`${base}${dir}`, t, { flip, ...o });
+  }
 
-  batters({ t, play, lean = 0, idle = 0, leave = 0, cheer = 0 }, stroke) {
-    const g = this.striker.group;
+  /**
+   * What the striker is doing at a moment: which drawing, when in it, and how
+   * far he has moved across. Also used to know where his pads are.
+   */
+  striking({ t, stroke, back = false, leave = null, idle = 0, again = false }) {
+    // Seen again, he moves the right way from the start.
+    if (again && stroke) back = stroke.shot.foot === "back";
+    const g = this.guess;
+    const tc = back ? g.back : g.front;
+    const press = back ? "b_back" : "b_front";
+    // Across to the line of the ball, with the stride.
+    const line = clamp(g.x(back ? 0.05 : 0.75) + 0.16, -0.42, 0.42) * 0.8;
+    const pre = (s) => line * smooth((s - (tc - 0.4)) / 0.28);
+    if (stroke) {
+      const { t0, hit } = stroke.swing;
+      const own = STROKES[stroke.drawing].c;
+      const to = clamp(stroke.c[0] - own[0], -0.55, 0.55);
+      const x = mix(pre(t0), to, smooth((t - t0) / Math.max(0.08, hit - t0)));
+      const s = t < hit ? (-0.13 * (hit - t)) / Math.max(0.02, hit - t0) : t - hit;
+      return { name: `s_${stroke.drawing}`, s, x, from: t0, before: { name: press, s: clamp(t0 - tc, -0.42, -0.13) } };
+    }
+    if (leave !== null && t > leave) return { name: "b_leave", s: Math.min(t - leave - 0.13, 0.6), x: pre(leave) * (1 - 0.4 * smooth((t - leave) / 0.4)), from: leave, before: { name: press, s: clamp(leave - tc, -0.42, -0.13) } };
+    if (t > tc - 0.42) return { name: press, s: Math.min(t - tc, -0.13), x: pre(t), from: tc - 0.42, before: { name: "b_ready", s: tc - 0.42 } };
+    if (t > -0.12) return { name: "b_ready", s: t, x: 0, from: -1, before: null };
+    if (t > -0.54) return { name: "b_lift", s: t + 0.54, x: 0, from: -1, before: null };
+    return { name: "b_tap", s: idle, x: 0, from: -1, before: null };
+  }
+  /** His pads and thighs at a moment, in the world, for the ball to run into. */
+  legs(o) {
+    const w = this.striking(o);
+    const n = NOTES[w.name];
+    if (!n.legs) return [];
+    let i = 0;
+    const s = n.loop ? (((w.s / n.loop) % 1) + 1) % 1 : w.s;
+    while (i < n.t.length - 1 && n.t[i + 1] <= s) i++;
+    const P = n.legs[i].map((p) => flipP([p[0] + w.x, p[1], p[2]], this.side));
+    const past = (a, k) => k.map((v, c) => v + unit([k[0] - a[0], k[1] - a[1], k[2] - a[2]])[c] * 0.1);
+    return [[P[0], past(P[0], P[1]), 0.095], [P[1], P[2], 0.085], [P[3], past(P[3], P[4]), 0.095], [P[4], P[5], 0.085]];
+  }
+
+  batters(q, stroke) {
+    const { t, play, camera } = q;
+    const f = this.striker;
+    const e = this.echo;
+    e.hide();
     const ran = play?.field?.ran || 0;
     const start = play ? play.t + 0.5 : Infinity;
-    const away = [this.side * 1.2, -this.side * 1.2];
-    if (ran && t > start) {
-      this.along(this.striker, this.bat, t - play.t, ran, CREASE, -CREASE, away[0]);
-    } else {
-      g.position.set(0, 0, CREASE);
-      g.rotation.y = Math.PI;
-      const lift = stroke ? 1 : ramp(t, -0.55, -0.12);
-      const { pose, bat } = S.batterAt({ t, stroke, lean, lift, leave, tap: idle });
-      let p = pose;
-      let b = bat;
-      const gone = play?.out && t > play.out.t + 0.55 ? smooth((t - play.out.t - 0.55) / 0.9) : 0;
-      if (gone) p = S.dejected(p);
-      if (cheer > 0) {
-        const s = S.salute(t);
-        p = { ...s, hips: [0.3, 0.965, 0], footL: [0.44, 0, 0.02], footR: [0.16, 0, 0] };
-        p.handR = add(s.handR, [0.3, 0, 0]);
-        p.handL = add(s.handL, [0.3, 0, 0]);
-        b = { o: p.handR, d: unit([-0.1, 1, 0.15]), n: unit([0, -0.15, 1]) };
-        delete p.gripL;
+    const front = camera.position.z < CREASE - 4 && Math.abs(camera.position.x) < 30;
+    if (ran && t > start && !(front && camera.fov < 2.4)) {
+      const w = this.striking({ ...q, stroke });
+      this.along(f, t - play.t, ran, CREASE, -CREASE, this.side * 1.2, -this.side * w.x, 0.5);
+      // out of the end of the stroke and into the first stride
+      const since = t - start;
+      if (front && stroke && since < 0.14) {
+        e.at = [-this.side * w.x, 0, CREASE];
+        e.scale = 1;
+        e.u.uNear.value = 0.35;
+        e.show(w.name, w.s, { flip: this.side, fade: 1 - smooth(since / 0.14) });
       }
-      this.seen = this.striker.set(p);
-      layBat(this.bat, b, this.side);
     }
+    else if (!front) {
+      // seen from elsewhere: the small figure, from the right side
+      f.at = [-this.side * 0.3, 0, CREASE];
+      f.yaw = Math.PI;
+      f.scale = 1;
+      this.small(f, "r_wait");
+    } else {
+      const w = this.striking({ ...q, stroke });
+      const flip = this.side;
+      const put = (g, name, s, x, fade = 1) => {
+        g.at = [-this.side * x, 0, CREASE];
+        g.scale = 1;
+        g.u.uNear.value = 0.35;
+        return g.show(name, s, { flip, fade });
+      };
+      const out = play?.out && t > play.out.t + 0.75 ? t - play.out.t - 0.75 : -1;
+      const joy = q.cheer > 0;
+      if (joy) put(f, "b_salute", t, 0);
+      else if (out >= 0 && NOTES.b_out) {
+        put(f, "b_out", out, w.x);
+        if (out < 0.16) put(e, w.name, w.s, w.x, 1 - out / 0.16);
+      } else {
+        if (!put(f, w.name, w.s, w.x) && w.before) put(f, w.before.name, w.before.s, w.x);
+        const since = t - w.from;
+        if (w.before && since < 0.05 && !q.again && f.showing?.name === w.name) put(e, w.before.name, w.before.s, w.x, 1 - since / 0.05);
+      }
+    }
+    // the other batter backs up as the ball is bowled
     const m = this.b?.left ? -1 : 1;
-    const x = -m * 1.35;
-    if (ran && t > start - 0.1) this.along(this.partner, this.bat2, t - play.t, ran, -CREASE + 1.2, CREASE, away[1]);
-    else {
-      // Backing up as the ball is bowled.
-      const k = ramp(t, -0.2, 0.7);
-      const z = -CREASE - 0.35 + 2.1 * k;
-      this.partner.group.position.set(x, 0, z);
-      this.partner.group.rotation.y = m * 0.25 * (1 - k);
-      const walking = k > 0 && k < 1;
-      const p = walking ? S.runAt((k * 2.1) / 1.4, 1.8, { carry: S.withBat }) : { ...STAND, back: [0, 0.16, 0], hips: [0, 0.95, 0], handR: [-0.26, 0.84, 0.16], gripR: [unit([-0.06, -1, 0.3]), unit([0.95, 0, 0.1])], handL: [0.28, 0.92, 0.12], look: [0, 0.04, 0] };
-      this.partner.set(p);
-      layBat(this.bat2, { o: p.handR, d: p.gripR[0], n: unit(cross(p.gripR[0], p.gripR[1])) });
-    }
+    const p = this.partner;
+    if (ran && t > start - 0.1) return this.along(p, t - play.t, ran, -CREASE + 1.75, CREASE, -this.side * 1.2, -m * 1.35, 0.4);
+    const k = ramp(t, -0.2, 0.7);
+    p.at = [-m * 1.35, 0, -CREASE - 0.35 + 2.1 * k];
+    p.yaw = 0;
+    if (k > 0.02 && k < 0.98) this.small(p, "r_run", ((k * 2.1) / STRIDE) * NOTES.r_run0.loop);
+    else this.small(p, "r_wait");
   }
-  /** Between the wickets. */
-  along(who, bat, since, n, from, to, lane) {
+  /** Between the wickets: from a standing start wherever he was, across to his
+   *  side of the pitch in the first few strides. */
+  along(f, since, n, from, to, lane, x0, t0) {
     let leg = 0;
     while (leg < n && since > runTime(leg + 1)) leg++;
-    const g = who.group;
-    const a = leg % 2 ? to : from;
-    const b = leg % 2 ? from : to;
-    let k;
-    let v = 6;
+    const [a, b] = leg % 2 ? [to, from] : [from, to];
+    const L = NOTES.r_run0.loop;
+    f.scale = 1;
     if (leg >= n) {
       const e = since - runTime(n);
       const [end, back] = n % 2 ? [to, from] : [from, to];
       const dir = Math.sign(end - back);
-      g.position.set(lane, 0, end + dir * 2.4 * (1 - Math.exp(-e * 1.6)));
-      g.rotation.y = dir > 0 ? 0 : Math.PI;
-      v = 3.6 * Math.exp(-e * 1.6);
-      k = e;
-    } else {
-      const s = clamp((since - (runTime(leg + 1) - 2.95)) / 2.95);
-      const e = clamp(s * 1.12 - 0.06 * (1 - Math.exp(-s * 12)) * 2 + 0);
-      g.position.set(lane, 0, mix(a, b, clamp(e)));
-      g.rotation.y = b > a ? 0 : Math.PI;
-      v = 6.4 * smooth(s * 5 + 0.2);
-      k = since;
+      const go = 2.4 * (1 - Math.exp(-e * 1.6));
+      f.at = [lane, 0, end + dir * go];
+      f.yaw = dir > 0 ? 0 : Math.PI;
+      if (e < 1.1) this.small(f, "r_run", (go / STRIDE) * L);
+      else this.small(f, "r_wait");
+      return;
     }
-    if (who === this.striker) g.scale.x = 1;
-    const p = v > 0.7 ? S.runAt(k * S.cadence(Math.max(1.5, v)), v, { carry: S.withBat }) : { ...STAND, handR: [-0.27, 0.86, 0.14], gripR: [unit([-0.06, -1, 0.3]), unit([0.95, 0, 0.1])] };
-    this.seen = who.set(p);
-    layBat(bat, { o: p.handR, d: p.gripR[0], n: unit(cross(p.gripR[0], p.gripR[1])) });
+    const set = leg ? runTime(leg + 1) - 2.95 : t0;
+    const s = clamp((since - set) / (runTime(leg + 1) - set));
+    const e = clamp(s * 1.125 - 0.125 * (1 - Math.exp(-s * 9)));
+    f.at = [leg ? lane : mix(x0, lane, smooth((e * Math.abs(b - a)) / 5)), 0, mix(a, b, e)];
+    f.yaw = b > a ? 0 : Math.PI;
+    this.small(f, "r_run", ((Math.abs(b - a) * e) / STRIDE) * L);
   }
 
   bowl(t, play) {
-    const g = this.bowler.group;
+    const f = this.bowler;
     const m = this.b.left ? -1 : 1;
     const [ox, oz] = this.origin || [0.7 * m, -CREASE];
-    const join = -S.LEAP;
-    let p;
-    if (t < join) {
+    const n = NOTES[this.act_];
+    const g = NOTES[this.gait];
+    f.yaw = 0;
+    this.hand = null;
+    const behind = this.q.camera.position.z < f.at[2];
+    const grip = (note, i, j, k, z) => {
+      const h = note.hand[i].map((v, c) => mix(v, note.hand[j][c], k));
+      this.hand = [ox + m * h[0] * f.scale, h[1] * f.scale, z + h[2]];
+    };
+    if (t < -LEAP) {
       const T = this.run.T;
-      const i = Math.floor((this.run.time + (t - join)) * 60);
-      if (i <= 0) {
-        g.position.set(ox, 0, oz + S.joinOf(this.kind) - this.run.dist);
-        g.rotation.y = 0;
-        const wait = this.q.idle || 0;
-        this.bowler.set({ ...STAND, back: [0, 0.12 + 0.02 * Math.sin(wait * 2), 0], handR: [-0.12, 1.12, 0.3], handL: [0.1, 1.12, 0.3], look: [0, 0.06, 0] });
-        return;
-      }
-      const [s, ph, v] = T[Math.min(i, T.length - 1)];
-      p = S.runAt(ph - this.run.phase + 0.86, v);
-      p.handR = add(p.handR, [0.05, 0.05, 0.04]);
-      const near = ramp(t, join - 0.14, join);
-      const dz = S.joinOf(this.kind) - (this.run.dist - s);
-      p = shifted(p, 0, dz);
-      if (near) p = blendPose(p, S.actionAt(join, this.kind), near);
-    } else {
-      const end = this.kind === "pace" ? 0.46 : 0.5;
-      p = S.actionAt(Math.min(t, end), this.kind);
-      if (t > end) {
-        const mv = play ? this.moveOf(play, (x) => x.bowler) : null;
-        const e = t - end;
-        const v = this.kind === "pace" ? 3.4 * Math.exp(-e * 2.6) : 0;
-        const dz = this.kind === "pace" ? (3.4 / 2.6) * (1 - Math.exp(-e * 2.6)) : 0;
-        if (mv && t > mv[1].t0) return this.act(this.bowler, mv[0], mv[1], t, play, [ox, oz + p.hips[2] + dz], m);
-        const q = v > 0.5 ? S.runAt(0.2 + e * 1.6, Math.max(1, v)) : S.setAt(0.45);
-        q.hips = q.hips.slice();
-        p = blendPose(p, shifted(q, 0, p.hips[2] + dz), smooth(e / 0.3));
-        if (play?.out && t > play.out.t + 0.25 && play.out.how !== "run out") {
-          const c = S.cheerAt(t);
-          p = blendPose(p, shifted(c, 0, p.hips[2]), smooth((t - play.out.t - 0.25) / 0.3));
-        }
-      }
+      const i = Math.floor((this.run.time + (t + LEAP)) * 60);
+      const [s, turns] = i <= 0 ? [0, 0] : T[Math.min(i, T.length - 1)];
+      const z = oz + n.go[0] - (this.run.dist - s);
+      f.at = [ox, 0, z];
+      // arrive at the leap on the right foot
+      const k = turns - this.run.turns + 0.62;
+      f.show(this.gait, k * g.loop, { flip: m });
+      const q = ((k % 1) + 1) % 1;
+      const h = Math.min(g.t.length - 1, Math.floor(q * g.t.length));
+      grip(g, h, (h + 1) % g.t.length, q * g.t.length - h, z);
+      return;
     }
-    const dz = p.hips[2];
-    g.position.set(ox, 0, oz + dz);
-    g.rotation.y = 0;
-    g.scale.set(m, this.rise || 1, 1);
-    this.bowlerSeen = this.bowler.set(shifted(p, 0, -dz));
+    const end = n.t[n.t.length - 1];
+    const s = Math.min(t, end);
+    let i = 0;
+    while (i < n.t.length - 1 && n.t[i + 1] <= s) i++;
+    const k = i < n.t.length - 1 ? (s - n.t[i]) / (n.t[i + 1] - n.t[i]) : 0;
+    const go = mix(n.go[i], n.go[Math.min(i + 1, n.go.length - 1)], k);
+    f.at = [ox, 0, oz + go];
+    const mv = play ? this.moveOf(play, (x) => x.bowler) : null;
+    if (mv && t > Math.max(mv[1].t0, 0.5)) return this.act(f, mv[0], mv[1], t, play, [ox, oz + n.go[n.go.length - 1]]);
+    if (play?.out && t > play.out.t + 0.3 && play.out.how !== "run out") {
+      // arms up, and off to his friends
+      const e = t - play.out.t - 0.3;
+      f.at = [ox * Math.exp(-e * 0.3), 0, oz + n.go[n.go.length - 1] + 2.6 * (1 - Math.exp(-e * 0.9))];
+      if (behind) f.show("w_cheer", e, { flip: m });
+      else f.show("m_joy", e, { flip: m }) || this.small(f, "f_cheer", e);
+      return;
+    }
+    if (behind) f.show(this.act_, s, { flip: m });
+    else this.small(f, t < 0.3 ? "f_look" : "f_set");
+    grip(n, i, Math.min(i + 1, n.t.length - 1), k, oz + go);
   }
   moveOf(play, f) {
     for (const e of play.moves) if (f(e[0])) return e;
@@ -390,208 +361,160 @@ export class Cast {
   }
 
   fielders(t, play, q) {
-    for (const [m, who] of this.where) {
+    for (const [m, f] of this.where) {
+      f.scale = 1;
       const mv = play?.moves.get(m);
-      if (mv && t > mv.t0) {
-        this.act(who, m, mv, t, play, [m.x, m.z], 1);
+      if (mv && t > mv.t0 && !m.keeper) {
+        this.act(f, m, mv, t, play, [m.x, m.z]);
         continue;
       }
-      const g = who.group;
       const aim = play && t > play.t ? ballAt(play, t) : [0, 0, m.z > PITCH.half ? 0 : CREASE];
       if (m.keeper) {
-        const rise = ramp(t, 0.12, 0.42);
-        g.position.set(m.x, 0, m.z);
-        g.rotation.y = Math.PI;
-        who.set(S.squatAt(rise));
-        if (play && t > play.t + 0.5) this.idle(who, m, t, play, aim);
+        this.keep(f, m, mv, t, play);
         continue;
       }
-      if (play && t > play.t + 0.35) {
-        this.idle(who, m, t, play, aim);
+      f.at = [m.x, 0, m.z];
+      if (play?.out && t > play.out.t + 0.3) {
+        this.celebrate(f, m, t, play);
         continue;
       }
-      const yaw = face(-m.x, CREASE - m.z);
-      const walk = m.close ? 0 : clamp(-t / 2.2);
-      const back = walk * 2.6;
-      g.position.set(m.x - Math.sin(yaw) * back, 0, m.z - Math.cos(yaw) * back);
-      g.rotation.y = yaw;
-      const low = m.close ? 0.85 : ramp(t, -0.5, 0.05);
-      if (!m.close && walk > 0.05 && t > -2.2) who.set(blendPose(S.runAt((2.6 - back) / 1.44 + m.x, 1.2), S.setAt(1), ramp(t, -0.6, -0.1)));
-      else who.set(S.setAt(low * 0.95, Math.sin((q.idle || 0) * 1.3 + m.x)));
+      const y0 = face(-m.x, CREASE - m.z);
+      const k = play ? ramp(t, play.t + 0.3, play.t + 0.9) : 0;
+      f.yaw = y0 + (near(face(aim[0] - m.x, aim[2] - m.z), y0) - y0) * k;
+      const { angle, flip } = f.side(q.camera);
+      if (k < 0.5) {
+        if (angle < 1.1 && this.grain(f) > 130 && f.show("m_ready", (q.idle || 0) + m.x, { flip })) continue;
+        this.small(f, "f_set");
+      } else this.small(f, play.boundary === 6 && t > play.field.t ? "f_hips" : "f_look");
     }
   }
-  /** Someone with nothing to do turns to look, or celebrates. */
-  idle(who, m, t, play, aim) {
-    const g = who.group;
-    const o = play.out;
-    if (o && t > o.t + 0.3) {
-      // In to the middle to share it.
-      const e = t - o.t - 0.3 - (Math.abs(m.x) % 1) * 0.3;
-      const to = [play.field?.fielded && o.how === "caught" ? play.field.fielded[0] : 0, play.field?.fielded && o.how === "caught" ? play.field.fielded[2] : 0];
-      const d = Math.hypot(to[0] - m.x, to[1] - m.z);
-      const go = clamp(e * 4.5, 0, Math.max(0, d - 3 - (Math.abs(m.z) % 3)));
-      const k = go / (d || 1);
-      g.position.set(mix(m.x, to[0], k), 0, mix(m.z, to[1], k));
-      g.rotation.y = face(to[0] - m.x, to[1] - m.z);
-      const c = S.cheerAt(t, m.x);
-      const r = go > 0 && go < d - 6 ? S.runAt(e * S.cadence(4.5), 4.5) : c;
-      if (r !== c) {
-        r.handL = c.handL;
-        r.handR = c.handR;
-        r.poleL = c.poleL;
-        r.poleR = c.poleR;
-      }
-      who.set(r);
+  /** Behind the stumps: down, up with the ball, and gather. */
+  keep(f, m, mv, t, play) {
+    f.at = [m.x, 0, m.z];
+    f.yaw = Math.PI;
+    if (play?.out && t > play.out.t + (play.out.how === "caught behind" ? 0.5 : 0.25)) {
+      f.show("k_cheer", t - play.out.t);
       return;
     }
-    const k = ramp(t, play.t + 0.35, play.t + 0.9);
-    const y0 = m.keeper ? Math.PI : face(-m.x, CREASE - m.z);
-    let dy = face(aim[0] - m.x, aim[2] - m.z) - y0;
-    dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-    g.position.set(m.x, 0, m.z);
-    g.rotation.y = y0 + dy * k;
-    const six = play.boundary === 6 && t > play.field.t;
-    who.set(blendPose(m.keeper ? S.squatAt(1) : S.setAt(0.8), six ? S.hipsAt() : S.setAt(0.12), k));
+    const taking = play && mv && (mv.then === "catch" || mv.then === "gather" || mv.then === "dive");
+    if (taking) {
+      const [bx, by] = [mv.ball[0] - m.x, mv.ball[1]];
+      const wide = Math.abs(bx) > 0.32 && by < 1.2;
+      const k = smooth((t - mv.t0) / Math.max(0.1, mv.t1 - mv.t0));
+      // he faces us, so his left is on our right: +x of the world is his right
+      f.at[0] = m.x + (bx - (wide ? Math.sign(bx) * 0.72 : 0)) * k;
+      f.show(by > 1.05 ? "k_high" : wide ? "k_side" : "k_take", t - mv.at, { flip: wide && bx > 0 ? -1 : 1 }) || f.show("k_rise", 1);
+      if (t >= mv.at && !play.field?.throw) this.held = { p: [mix(mv.ball[0], f.at[0], ramp(t, mv.at, mv.at + 0.2)), Math.max(0.6, by * 0.9), m.z - 0.38] };
+      return;
+    }
+    if (mv && t > mv.t0) return this.act(f, m, mv, t, play, [m.x, m.z]);
+    if (t < 0.14) f.show("k_squat", this.q.idle || 0);
+    else f.show("k_rise", t - 0.14);
+  }
+  /** In to the middle to share it. */
+  celebrate(f, m, t, play) {
+    const o = play.out;
+    const to = o.how.startsWith("caught") && play.field?.fielded ? [play.field.fielded[0], play.field.fielded[2]] : [0.5, -4];
+    const e = Math.max(0, t - o.t - 0.3 - (Math.abs(m.x) % 1) * 0.3);
+    const d = Math.hypot(to[0] - m.x, to[1] - m.z);
+    const most = Math.max(0, d - 3 - (Math.abs(m.z) % 3));
+    const go = Math.min(e * 4.6, most);
+    const k = go / (d || 1);
+    f.at = [mix(m.x, to[0], k), 0, mix(m.z, to[1], k)];
+    f.yaw = face(to[0] - m.x, to[1] - m.z);
+    if (go > 0 && go < most) this.small(f, "f_run", (go / STRIDE) * NOTES.f_run0.loop);
+    else this.small(f, "f_cheer", e + m.x);
   }
   /** Someone with a job: run there, take it, throw it. */
-  act(who, m, mv, t, play, from, mirror) {
-    const g = who.group;
-    const [x0, z0] = from;
+  act(f, m, mv, t, play, [x0, z0]) {
     const [dx, dz] = [mv.to.x - x0, mv.to.z - z0];
     const d = Math.hypot(dx, dz);
     const T = Math.max(0.05, mv.t1 - mv.t0);
     const u = clamp((t - mv.t0) / T);
-    // quick off the mark, then steady
-    const e = u < 1 ? clamp(u + 0.06 * Math.sin(u * Math.PI * 2) * -1) : 1;
-    const v = d / T;
-    let yaw = d > 0.6 ? face(dx, dz) : face((mv.ball?.[0] ?? 0) - x0, (mv.ball?.[2] ?? CREASE) - z0);
-    const pos = [x0 + dx * e, z0 + dz * e];
-    let p;
-    const done = t - mv.t1;
+    const e = u < 1 ? clamp(u - 0.06 * Math.sin(u * Math.PI * 2)) : 1;
+    f.at = [x0 + dx * e, 0, z0 + dz * e];
     const r = play.field;
-    const inHand = mv.at !== undefined && t >= mv.at - 0.001;
-    if (done < 0 && d > 0.6) {
-      p = S.runAt((d * e) / (v / S.cadence(v)), v);
-      if (mv.then === "catch" && mv.ball && done > -0.5) {
-        // round to face it, hands up
-        const w = face(mv.ball[0] - mv.to.x, mv.ball[2] - mv.to.z);
-        yaw += Math.atan2(Math.sin(w - yaw), Math.cos(w - yaw)) * ramp(done, -0.5, -0.1);
-        p = blendPose(p, this.reach(mv.ball, [mv.to.x, mv.to.z], w, S.setAt(0.2)), ramp(done, -0.45, 0));
+    const ball = mv.ball || [0, 0, 0];
+    const see = () => face(ball[0] - f.at[0], ball[2] - f.at[2]);
+    const jobs = ["catch", "gather", "dive"].includes(mv.then);
+    const lead = mv.then === "catch" ? 0.5 : mv.dive ? 0.32 : 0.28;
+    const moving = d > 0.6 && t < mv.t1 && !(jobs && t > mv.at - lead);
+    if (moving) {
+      f.yaw = face(dx, dz);
+      this.small(f, "f_run", ((d * e) / STRIDE) * NOTES.f_run0.loop);
+      return;
+    }
+    if (jobs) {
+      const s = t - mv.at;
+      const close = this.grain(f) > 120;
+      f.yaw = mv.then === "catch" && !mv.dive ? face(-f.at[0], CREASE - f.at[2]) : see();
+      const { flip, angle } = f.side(this.q.camera);
+      const w = r?.throw;
+      if (s >= 0 && (!w || t < w.t0)) this.held = { p: [f.at[0] + Math.sin(f.yaw) * 0.3, mv.then === "catch" ? mix(ball[1], 1.25, ramp(s, 0, 0.18)) : mix(Math.max(0.1, ball[1]), 0.9, ramp(s, 0.05, 0.4)), f.at[2] + Math.cos(f.yaw) * 0.3] };
+      if (mv.dive) {
+        // sideways to the ball, whichever way that is on the screen
+        const c = this.q.camera;
+        const rx = c.matrixWorld.elements[0];
+        const rz = c.matrixWorld.elements[2];
+        const side = Math.sign((ball[0] - f.at[0]) * rx + (ball[2] - f.at[2]) * rz) || 1;
+        if (!(close && f.show("m_dive", s, { flip: side }))) f.show("f_dive", s, { flip: side });
+        if (this.held) this.held.p = [ball[0], Math.max(0.12, ball[1] * Math.exp(-s * 4)), ball[2]];
+        return;
       }
-    } else {
-      const own = mv.ball;
-      if (mv.then === "catch" || mv.then === "gather" || mv.then === "dive") {
-        const s = t - mv.at;
-        const toBall = face(own[0] - pos[0], own[2] - pos[1]);
-        if (d <= 0.6 || !mv.dive) yaw = mix(yaw, yaw + Math.atan2(Math.sin(toBall - yaw), Math.cos(toBall - yaw)), 1);
-        if (mv.dive) {
-          // sideways to the ball
-          const sg = Math.sign(Math.sin(toBall - face(-pos[0], CREASE - pos[1]))) || 1;
-          const y = toBall - (sg * Math.PI) / 2;
-          yaw = y;
-          const l = Math.hypot(own[0] - pos[0], own[2] - pos[1]);
-          const k = clamp((t - (mv.at - 0.32)) / 0.7);
-          p = S.diveAt(k, sg, [sg * mix(0.7, Math.max(1.1, l), smooth(k * 2)), mix(1, Math.max(0.12, own[1] * (s > 0 ? Math.exp(-s * 4) : 1)), smooth(k * 2)), 0.05]);
-          if (s > 0.75) p = blendPose(p, S.setAt(0.3), smooth((s - 0.75) / 0.5));
-        } else {
-          p = this.reach(own, pos, yaw, mv.then === "catch" ? S.setAt(0.25) : S.setAt(0.6));
-          if (m.keeper) p = S.squatAt(own[1] > 0.6 ? 1 : 0.4, this.local(own, pos, yaw));
-          if (s < 0) p = blendPose(m.keeper ? S.squatAt(1) : S.setAt(0.6), p, ramp(s, -0.3, -0.02));
-          else if (s > 0.12) p = blendPose(p, S.setAt(0), smooth((s - 0.12) / 0.35));
-        }
-        if (r?.caught && s > 0.45) p = blendPose(p, S.cheerAt(t, 1), smooth((s - 0.45) / 0.35));
-        else if (r?.throw && s > 0) {
-          const w = r.throw;
-          const k = (t - (w.t0 - 0.44)) / 0.8;
-          if (k > 0) {
-            const e2 = w.target === "striker" ? PITCH.half : -PITCH.half;
-            const ty = face(0 - pos[0], e2 - pos[1]);
-            yaw = yaw + Math.atan2(Math.sin(ty - yaw), Math.cos(ty - yaw)) * smooth(k * 4);
-            p = blendPose(p, S.throwAt(clamp(k)), smooth(k * 5));
-          }
-        }
-      } else if (mv.then === "take") {
-        const w = r?.throw;
-        yaw = face(own[0] - pos[0], own[2] - pos[1]);
-        p = S.setAt(0.35);
-        if (w && t > w.t1 - 0.5 && (w.target === "striker") === !!m.keeper) {
-          const at = w.track.at(w.t1);
-          p = blendPose(p, this.reach([at[0], 0.95, at[2]], pos, yaw, p), ramp(t, w.t1 - 0.5, w.t1));
-        }
-      } else p = mv.then === "chase" ? S.hipsAt() : S.setAt(0.1);
-      if (done < 0.25 && d > 0.6 && mv.then !== "dive") p = blendPose(S.runAt((d * e) / (v / S.cadence(v)), v * 0.6), p, smooth(done / 0.25));
+      if (w && t > w.t0 - 0.3) {
+        const end = w.target === "striker" ? PITCH.half : -PITCH.half;
+        f.yaw = face(-f.at[0], end - f.at[2]);
+        this.small(f, "f_throw", t - w.t0);
+        return;
+      }
+      if (mv.then === "catch") {
+        if (close && angle < 1.2 && f.show(ball[1] < 0.95 ? "m_low" : "m_catch", s < 1.08 ? s : 0.52 + ((s - 0.52) % 0.56), { flip })) return;
+        if (r?.caught && s > 0.45) return void this.small(f, "f_cheer", s);
+        f.show("f_catch", s, { flip }) || this.small(f, "f_look");
+        return;
+      }
+      this.small(f, "f_pick", s);
+      return;
     }
-    const since = t - mv.t0;
-    if (since < 0.22 && d > 0.6) {
-      const y0 = m.keeper ? Math.PI : m.bowler ? 0 : face(-m.x, CREASE - m.z);
-      yaw = y0 + Math.atan2(Math.sin(yaw - y0), Math.cos(yaw - y0)) * smooth(since / 0.22);
-      p = blendPose(m.keeper ? S.squatAt(0.8) : S.setAt(0.9), p, smooth(since / 0.22));
-    }
-    g.position.set(pos[0], 0, pos[1]);
-    g.rotation.y = yaw;
-    if (mirror < 0) g.scale.x = -1;
-    const j = who.set(p);
-    if (inHand && (!r?.throw || t < r.throw.t0)) {
-      // the ball stays in his hands
-      const h = lerp3(j.wristL, j.wristR, mv.dive && t < mv.at + 0.8 ? 0.5 : 0.92);
-      const c = Math.cos(yaw);
-      const s = Math.sin(yaw);
-      const hx = h[0] * (mirror < 0 ? -1 : 1);
-      this.held = { t, p: [pos[0] + hx * c + h[2] * s, h[1] + 0.02, pos[1] - hx * s + h[2] * c] };
-    }
-  }
-  local(p, pos, yaw) {
-    const [dx, dz] = [p[0] - pos[0], p[2] - pos[1]];
-    const [c, s] = [Math.cos(yaw), Math.sin(yaw)];
-    return [dx * c - dz * s, p[1], Math.max(0.2, dx * s + dz * c)];
-  }
-  reach(p, pos, yaw, base) {
-    const q = this.local(p, pos, yaw);
-    q[0] = clamp(q[0], -0.7, 0.7);
-    q[2] = clamp(q[2], 0.2, 0.75);
-    return S.reachFor(base, q);
+    f.yaw = see();
+    if (r?.boundary === 0 && play.out && t > play.out.t + 0.3) return void this.small(f, "f_cheer", t);
+    this.small(f, mv.then === "chase" ? "f_hips" : "f_look");
   }
 
   umpire(t, play) {
     const [a, b] = this.umpires;
-    a.group.position.set(this.b?.left ? 0.25 : -0.25, 0, -PITCH.half - 1.5);
-    b.group.position.set(-this.side * 19, 0, CREASE);
-    b.group.rotation.y = face(this.side * 19, 0);
-    b.set(S.umpireAt(null, 0));
+    a.at = [this.b?.left ? 0.25 : -0.25, 0, -PITCH.half - 1.5];
+    a.yaw = 0;
+    b.at = [-this.side * 19, 0, CREASE];
+    b.yaw = face(this.side * 19, 0);
+    this.small(b, "f_look");
     let sign = null;
     let from = 0;
     if (play) {
-      if (play.out && play.out.how !== "run out") {
-        const obvious = play.out.how === "bowled" || play.out.how === "caught";
-        sign = "out";
-        from = play.out.t + (obvious ? 1.2 : 0.9);
-      } else if (play.boundary) (sign = play.boundary === 6 ? "six" : "four"), (from = play.field.t + 0.5);
+      if (play.out && play.out.how !== "run out") (sign = "out"), (from = play.out.t + (play.out.how === "lbw" ? 0.9 : 1.2));
+      else if (play.boundary) (sign = play.boundary === 6 ? "six" : "four"), (from = play.field.t + 0.5);
       else if (play.extra === "wide") (sign = "wide"), (from = play.t + 0.25);
     }
-    a.set(S.umpireAt(sign && t > from ? sign : null, t - from));
+    const { angle } = a.side(this.q.camera);
+    if (angle > 1.1 || this.grain(a) < 60) return void this.small(a, "f_look");
+    if (sign && t > from) a.show(`u_${sign}`, t - from) || a.show("u_stand", 0);
+    else a.show("u_stand", t) || this.small(a, "f_look");
   }
 
+  /* ---------------------------------------------------------------- ball */
   theBall(t, play, camera) {
     const b = this.ball;
     let p;
     let speed = 0;
     this.heldNow = false;
-    if (t < 0) {
-      // in the bowler's hand
-      const j = this.bowlerSeen || this.bowler.joints;
-      if (j) {
-        const g = this.bowler.group;
-        const d = unit([j.wristR[0] - j.elbowR[0], j.wristR[1] - j.elbowR[1], j.wristR[2] - j.elbowR[2]]);
-        const h = add(j.wristR, d, 0.1);
-        p = [g.position.x + h[0] * g.scale.x, h[1] * g.scale.y, g.position.z + h[2]];
-      } else p = [0, -5, 0];
-    } else if (!play) {
+    if (t < 0) p = this.hand || [0, -5, 0];
+    else if (!play) {
       const k = this.delivery.track;
       p = k.at(t);
       speed = Math.hypot(...k.vel(t));
     } else {
       p = ballAt(play, t);
-      if (this.held && Math.abs(this.held.t - t) < 1e-6) {
+      if (this.held) {
         p = this.held.p;
         this.heldNow = true;
       } else speed = Math.hypot(...(t <= play.before.end ? play.before.vel(t) : play.field?.throw && t > play.field.throw.t0 ? play.field.throw.track.vel(t) : play.after?.vel(t) || [0, 0, 0]));
@@ -605,19 +528,15 @@ export class Cast {
     if (track && t > 0 && !this.heldNow) {
       const w = track.spin(t);
       const l = Math.hypot(...w);
-      if (l > 0.1) {
-        const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(w[0] / l, w[1] / l, w[2] / l), l * dt);
-        this.turned.premultiply(q);
-      }
+      if (l > 0.1) this.turned.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(w[0] / l, w[1] / l, w[2] / l), l * dt));
     } else if (t < 0) this.turned.setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
     b.quaternion.copy(this.turned);
-    // A ball 25 m away is three pixels wide; let it be seen.
-    if (camera) {
-      const d = camera.position.distanceTo(b.position);
-      const px = (BALL.r / (d * Math.tan((camera.fov * Math.PI) / 360))) * (this.q.pixels || 700) * 0.5;
-      b.scale.setScalar(clamp((play && t > play.t + 0.1 ? 4.4 : 3.4) / px, 1, play && t > play.t + 0.1 ? 5 : 3.2));
-    }
-    const lost = !!play && t > play.t + 0.12 && !this.heldNow && camera && camera.position.distanceTo(b.position) > 22;
+    // From the far side of the ground a ball is a pixel or two; let it be seen.
+    const away = camera.position.distanceTo(b.position);
+    const px = (BALL.r / (away * Math.tan((camera.fov * Math.PI) / 360))) * (this.q.pixels || 700) * 0.5;
+    const after = !!play && t > play.t + 0.1;
+    b.scale.setScalar(clamp((after ? 4.4 : 5) / px, 1, after ? 5 : 1.6));
+    const lost = after && !this.heldNow && px < 3.4;
     this.halo.visible = lost;
     if (lost) {
       this.halo.position.copy(b.position);
@@ -626,13 +545,13 @@ export class Cast {
     this.trail(t, play, camera, speed, p);
   }
   trail(t, play, camera, speed, p) {
-    const on = speed > 9 && t > 0.02 && camera;
-    this.tail.visible = !!on;
+    const on = speed > 9 && t > 0.02;
+    this.tail.visible = on;
     if (!on) return;
     const pos = this.tail.geometry.attributes.position;
     const at = (s) => (play ? ballAt(play, Math.max(0, s)) : this.delivery.track.at(Math.max(0, s)));
     const c = camera.position;
-    const len_ = 0.075;
+    const len_ = 0.07;
     const w0 = BALL.r * this.ball.scale.x * 0.85;
     let prev = p;
     for (let i = 0; i < this.tailN; i++) {
@@ -640,79 +559,70 @@ export class Cast {
       // Never smear back across the moment it was struck.
       const q = play && t > play.t ? at(Math.max(s, play.t)) : at(s);
       const dir = i ? [prev[0] - q[0], prev[1] - q[1], prev[2] - q[2]] : [0, 0, 1];
-      const see = [c.x - q[0], c.y - q[1], c.z - q[2]];
-      const x = unit(cross(Math.hypot(...dir) < 1e-5 ? [0, 0, 1] : dir, see));
-      const w = w0 * (1 - 0.75 * (i / this.tailN));
-      if (i === 0) pos.setXYZ(0, ...q), pos.setXYZ(1, ...q);
-      else {
-        pos.setXYZ(i * 2, q[0] + x[0] * w, q[1] + x[1] * w, q[2] + x[2] * w);
-        pos.setXYZ(i * 2 + 1, q[0] - x[0] * w, q[1] - x[1] * w, q[2] - x[2] * w);
-      }
+      const x = unit(cross(Math.hypot(...dir) < 1e-5 ? [0, 0, 1] : dir, [c.x - q[0], c.y - q[1], c.z - q[2]]));
+      const w = i ? w0 * (1 - 0.75 * (i / this.tailN)) : 0;
+      pos.setXYZ(i * 2, q[0] + x[0] * w, q[1] + x[1] * w, q[2] + x[2] * w);
+      pos.setXYZ(i * 2 + 1, q[0] - x[0] * w, q[1] - x[1] * w, q[2] - x[2] * w);
       prev = q;
     }
     pos.needsUpdate = true;
   }
-  /** Patches of shade that hold feet to the ground. */
+  /** Patches of shade that hold feet, and the ball, to the ground. */
   ground() {
     const m = new THREE.Matrix4();
     let i = 0;
-    for (const p of this.everyone) {
-      const g = p.group.position;
-      const c = p.joints ? p.joints.hipL : [0, 1, 0];
-      const c2 = p.joints ? p.joints.hipR : [0, 1, 0];
-      const yaw = p.group.rotation.y;
-      const [hx, hz] = [((c[0] + c2[0]) / 2) * p.group.scale.x, (c[2] + c2[2]) / 2];
-      const [cs, sn] = [Math.cos(yaw), Math.sin(yaw)];
-      const s = p.group.visible && !this.hide.has(p) ? 1.15 : 0;
-      m.makeScale(s, 1, s).setPosition(g.x + hx * cs + hz * sn, 0, g.z - hx * sn + hz * cs);
+    for (const f of this.everyone) {
+      const s = f.body.visible ? 0.95 : 0;
+      m.makeScale(s, 1, s * 0.8).setPosition(f.at[0] - (f === this.striker && f.showing?.name[0] !== "r" ? this.side * 0.3 : 0), 0, f.at[2]);
       this.blobs.setMatrixAt(i++, m);
     }
+    const [x, y, z] = this.ballNow;
+    const s = this.ball.visible && y < 6 && y > 0 ? (0.13 + y * 0.03) * this.ball.scale.x : 0;
+    m.makeScale(s, 1, s).setPosition(x, 0, z);
+    this.blobs.setMatrixAt(i++, m);
     this.blobs.count = i;
     this.blobs.instanceMatrix.needsUpdate = true;
   }
+
+  /* --------------------------------------------------------------- menus */
   /** The menu's picture: one batter, bat in hand, facing the camera. */
-  portrait(time) {
-    for (const p of this.everyone) p.group.visible = p === this.striker;
+  portrait(time, camera) {
+    this.q = { camera, pixels: 800 };
+    for (const f of [...this.everyone, this.echo]) f.hide();
     this.ball.visible = this.tail.visible = this.halo.visible = false;
-    const g = this.striker.group;
-    g.position.set(0, 0, 3);
-    g.rotation.y = 0;
-    const b = Math.sin(time * 1.1);
-    const w = Math.sin(time * 0.31);
-    const m = this.side;
-    this.striker.mirror(m < 0);
-    const p = { ...STAND, hips: [0.012 * w, 0.962 + 0.002 * b, 0], hip: [0.03 * w, 0.02, 0.012 * w], back: [0.05 * w, 0.03 + 0.006 * b, -0.015 * w], look: [0.16 * Math.sin(time * 0.43), 0.03, 0], footL: [0.17, 0, 0.03], footR: [-0.17, 0, -0.01], toeL: [0.24, 0], toeR: [-0.24, 0], handL: [0.31, 0.86 + 0.003 * b, 0.1], handR: [-0.33, 0.8 + 0.003 * b, 0.12], gripR: [unit([-0.1, -1, 0.12]), unit([0.95, 0, 0.1])], palmL: [-1, 0, 0] };
-    this.striker.set(p);
-    layBat(this.bat, { o: p.handR, d: p.gripR[0], n: unit(cross(p.gripR[0], p.gripR[1])) }, m);
+    const f = this.striker;
+    f.at = [0, 0, CREASE];
+    f.scale = 1;
+    f.show("b_portrait", time, { flip: this.side });
+    this.ballNow = [0, -5, 0];
     this.ground();
   }
   /** Back to work after a portrait. */
   assemble() {
-    for (const p of this.everyone) p.group.visible = true;
     this.ball.visible = true;
   }
-  /** Keep someone out of a shot (the keeper, when he would block the view). */
+  /** Whoever stands between a close camera and what it is looking at. */
+  between(from, to) {
+    const [dx, dz] = [to[0] - from[0], to[2] - from[2]];
+    const d = Math.hypot(dx, dz);
+    return this.everyone.filter((f) => {
+      const [x, z] = [f.at[0] - from[0], f.at[2] - from[2]];
+      const along = (x * dx + z * dz) / d;
+      return along > -0.5 && along < d - 1.1 && Math.abs(x * dz - z * dx) / d < 0.6 + along * 0.26;
+    });
+  }
+  /** Keep someone out of a shot. */
   without(...list) {
-    for (const p of this.hide) p.group.visible = true;
-    this.hide = new Set(list);
-    for (const p of this.hide) p.group.visible = false;
-  }
-  /** Who stands in the way of the light only where it can be seen. */
-  shadows(focus, reach) {
-    for (const p of this.everyone) p.mesh.castShadow = Math.hypot(p.group.position.x - focus[0], p.group.position.z - focus[2]) < reach * 1.5 + 3;
-  }
-  /** Where a man in the field is now, for the cameras. */
-  place(man) {
-    const p = man.bowler ? this.bowler : this.where.get(man);
-    return p ? p.group.position : null;
+    for (const f of this.hiding) f.hidden = false;
+    this.hiding = new Set(list);
+    for (const f of this.hiding) f.hidden = true;
   }
   dispose() {
-    for (const p of [this.striker, this.partner, ...this.bowlers.values(), this.keeper, ...this.men, ...this.umpires]) p.dispose();
+    for (const f of [...this.everyone, this.echo]) f.dispose();
     for (const t of this.texts) t.dispose();
     this.halo.material.dispose();
-    for (const o of [this.bat, this.bat2, this.ball, this.tail, this.blobs]) {
+    for (const o of [this.ball, this.tail, this.blobs]) {
       o.geometry.dispose();
-      o.material.map?.dispose();
       o.material.dispose();
     }
     this.group.removeFromParent();

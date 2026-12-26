@@ -17,8 +17,8 @@ const teams = [
 const ground = [
   { key: "pitch", kind: "cards", name: "Pitch", art: "pitch", list: list(PITCHES) },
   { key: "weather", kind: "cards", name: "Weather", art: "weather", list: list(WEATHERS) },
-  { key: "time", kind: "cards", name: "Time", art: "time", list: [c("day", "Day", "Sun behind you"), c("evening", "Evening", "Long shadows"), c("night", "Night", "Under lights")] },
-  { key: "wind", kind: "chips", name: "Wind", list: [c("auto", "As forecast"), c("calm", "None"), c("behind", "Behind you"), c("against", "In your face"), c("left", "To the left"), c("right", "To the right")] },
+  { key: "time", kind: "cards", name: "Time", art: "time", list: [c("day", "Day", "High sun"), c("evening", "Evening", "Long shadows"), c("night", "Night", "Under lights")] },
+  { key: "wind", kind: "chips", name: "Wind", list: [c("auto", "As forecast"), c("calm", "None"), c("behind", "Down the ground"), c("against", "Back at the batter"), c("left", "To the left"), c("right", "To the right")] },
   { key: "outfield", kind: "chips", name: "Outfield", list: list(OUTFIELDS) },
   { key: "boundary", kind: "chips", name: "Boundaries", list: [c("short", "Short, 60 m"), c("normal", "Normal, 67 m"), c("long", "Long, 75 m")] },
 ];
@@ -55,6 +55,7 @@ export const SETUP = [
     { key: "difficulty", kind: "cards", name: "Difficulty of quick games", list: list(LEVELS) },
     { key: "clock", kind: "chips", name: "Speed of the ball on screen", list: [c("level", "Set by difficulty"), c("slow", "Half speed"), c("real", "Real time")] },
     { key: "reach", kind: "chips", name: "Swipe length for full power", list: [c("short", "Short"), c("normal", "Normal"), c("long", "Long")] },
+    { key: "aim", kind: "chips", name: "To hit straight, swipe", list: [c("seen", "Down, where the ball goes"), c("up", "Up")] },
     { key: "loft", kind: "chips", name: "Hitting in the air", list: [c("power", "Hard swipes go up"), c("button", "With a Loft button")] },
     { key: "feet", kind: "chips", name: "Footwork", list: [c("auto", "Automatic"), c("manual", "Front and back buttons")] },
     { key: "running", kind: "cards", name: "Running between wickets", list: list(RUNNING) },
@@ -70,7 +71,6 @@ export const SETUP = [
   { id: "camera", name: "Camera", list: [
     { key: "camera", kind: "cards", pair: true, name: "After the shot", list: [c("cinematic", "Full broadcast", "Many angles, slow motion"), c("standard", "Simple", "One camera follows the ball")] },
     { key: "replays", kind: "chips", name: "Replays", list: [c("big", "Boundaries and wickets"), c("always", "Every ball"), c("off", "None")] },
-    { key: "height", kind: "chips", name: "Batting view", list: [c("low", "Low"), c("standard", "Standard"), c("high", "High")] },
     { key: "shake", kind: "switch", name: "Camera shake", note: "On big hits" },
     { key: "quality", kind: "chips", name: "Picture", list: [c("auto", "Suit this phone"), c("low", "Light"), c("medium", "Medium"), c("high", "Best")] },
   ] },

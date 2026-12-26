@@ -16,9 +16,9 @@ const save = () => {
 
 /** Everything under Settings. */
 export const SETTINGS = {
-  difficulty: "medium", hand: "right", reach: "normal", loft: "power", feet: "auto", running: "safe",
+  difficulty: "medium", hand: "right", reach: "normal", aim: "seen", loft: "power", feet: "auto", running: "safe",
   marker: "auto", meter: true, timing: true, clock: "level",
-  camera: "cinematic", height: "standard", replays: "big", shake: true,
+  camera: "cinematic", replays: "big", shake: true,
   quality: "auto", units: "kmh", sound: true, volume: 0.8, crowd: 0.8, effects: 0.9, calls: false, vibrate: true, textSize: "normal",
 };
 /** Everything under Custom match. */

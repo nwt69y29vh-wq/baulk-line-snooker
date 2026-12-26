@@ -260,17 +260,20 @@ export class UI {
     </dl></div></section>`, "records");
   }
   how() {
+    // angles as they look on the screen: 180 is down it
     const at = (deg, r) => [160 + Math.sin((deg * Math.PI) / 180) * r, 150 - Math.cos((deg * Math.PI) / 180) * r];
-    const names = [[0, "Straight"], [47, "Cover drive"], [92, "Cut"], [137, "Late cut"], [-22, "On drive"], [-58, "Flick"], [-98, "Pull, sweep"], [-142, "Glance"], [180, "Scoop"]];
+    const names = [[0, "Straight"], [47, "Cover drive"], [92, "Cut"], [137, "Late cut"], [-24, "On drive"], [-60, "Flick"], [-98, "Pull, sweep"], [-142, "Glance"], [180, "Scoop"]];
     const lefty = settings.hand === "left" ? -1 : 1;
+    const down = settings.aim !== "up";
+    const turn = (d) => (down ? 180 + d * lefty : -d * lefty);
     this.put(`<section class="sheet full"><header>${BACK}<h2>How to play</h2></header><div class="body how">
-      <p>One swipe plays the shot. It can start anywhere on the screen.</p>
-      <svg viewBox="0 0 320 306" role="img" aria-label="Swipe directions and the shots they play"><ellipse cx="160" cy="150" rx="116" ry="122" fill="#5b8a3e"/><ellipse cx="160" cy="150" rx="62" ry="66" fill="#6b9a49"/><rect x="152" y="66" width="16" height="92" fill="#d9c08c"/>
-      ${names.map(([d, n]) => { const q = d * lefty; const [x1, y1] = at(q, 26); const [x2, y2] = at(q, 92); const [x3, y3] = at(q, 107); const [tx, ty] = [x3, y3 + (Math.abs(d) > 170 ? 14 : 4) - (d === 0 ? 5 : 0)]; return `<path d="M${x1} ${y1}L${x2} ${y2}" stroke="#fff" stroke-width="3.500" stroke-linecap="round" opacity=".9"/><circle cx="${x2}" cy="${y2}" r="4.500" fill="#fff"/><text x="${Math.min(268, Math.max(52, tx))}" y="${ty}" text-anchor="middle" font-size="13.500" font-weight="800" fill="#fff" stroke="#24401c" stroke-width="3.500" paint-order="stroke">${n}</text>`; }).join("")}
+      <p>You watch from the main camera, facing the batter. One swipe plays the shot. It can start anywhere on the screen.</p>
+      <svg viewBox="0 0 320 306" role="img" aria-label="Swipe directions and the shots they play"><ellipse cx="160" cy="150" rx="116" ry="122" fill="#5b8a3e"/><ellipse cx="160" cy="150" rx="62" ry="66" fill="#6b9a49"/><rect x="152" y="${down ? 142 : 66}" width="16" height="92" fill="#d9c08c"/>
+      ${names.map(([d, n]) => { const q = turn(d); const [x1, y1] = at(q, 26); const [x2, y2] = at(q, 92); const [x3, y3] = at(q, 107); const low = Math.cos((q * Math.PI) / 180) < -0.95; return `<path d="M${x1} ${y1}L${x2} ${y2}" stroke="#fff" stroke-width="3.500" stroke-linecap="round" opacity=".9"/><circle cx="${x2}" cy="${y2}" r="4.500" fill="#fff"/><text x="${Math.min(268, Math.max(52, x3))}" y="${y3 + (low ? 14 : 4) - (Math.cos((q * Math.PI) / 180) > 0.95 ? 5 : 0)}" text-anchor="middle" font-size="13.500" font-weight="800" fill="#fff" stroke="#24401c" stroke-width="3.500" paint-order="stroke">${n}</text>`; }).join("")}
       <circle cx="160" cy="150" r="13" fill="#b01c26" stroke="#fff" stroke-width="2.500"/></svg>
-      <h3>Direction</h3><p>The ball goes where you swipe. Up the screen is back past the bowler. The batter picks the shot that suits the ball: swipe to the side at a short one and you get a cut or a pull, at a full one a drive or a flick.</p>
+      <h3>Direction</h3><p>${down ? "The ball goes where you swipe on the screen: down is back past the bowler, up is behind the wicket." : "Up plays straight, back past the bowler; down plays behind the wicket."} Left and right are as you see them. The batter picks the shot that suits the ball: swipe to the side at a short one and you get a cut or a pull, at a full one a drive or a flick.</p>
       <h3>Power</h3><p>Long and fast is hard, short is soft, and a tiny swipe is a block. ${settings.loft === "button" ? "Press Loft before the ball to hit it in the air." : "Past three-quarter power the guide changes colour: that ball is going up. Clear the fielder or be caught."}</p>
-      <h3>Timing</h3><p>Swipe as the ball reaches the batter. A little early or late still works. Too early drags it, or gets an edge; too late and you miss.</p>
+      <h3>Timing</h3><p>Swipe as the ball reaches the batter, just after it bounces. A little early or late still works. Too early drags it, or gets an edge; too late and you miss.</p>
       <h3>Read the ball</h3><p>The ring on the pitch shows where it will land. Wait for spin and seam: if you commit before it bounces, the bat goes where the ball was meant to be, not where it went.</p>
       <h3>Leave it</h3><p>Wide balls cost the bowler a run. Press Leave, or do nothing. Not if it is straight.</p>
       <h3>The field</h3><p>The small map shows every fielder. Hit the gaps.</p>
@@ -298,7 +301,7 @@ export class UI {
   }
   wagon(shots, ground, side) {
     const { square: a, straight: b } = ground || RANGE.normal;
-    return `<svg viewBox="${-a - 4} ${-b - 4} ${2 * a + 8} ${2 * b + 8}" role="img" aria-label="Where the shots went"><ellipse rx="${a}" ry="${b}" fill="#5b8a3e"/><ellipse rx="27" ry="37" fill="#6b9a49"/><rect x="-1.800" y="-10.500" width="3.600" height="21" fill="#d9c08c"/>${shots.map((s) => `<path d="M0 8.800L${s.x.toFixed(1)} ${s.z.toFixed(1)}" stroke="${s.out ? "#b01c26" : s.runs === 6 ? "#ffd23e" : s.runs === 4 ? "#ffffff" : "#ffffff88"}" stroke-width="${s.runs >= 4 || s.out ? 2 : 1.2}"/>`).join("")}</svg>`;
+    return `<svg viewBox="${-a - 4} ${-b - 4} ${2 * a + 8} ${2 * b + 8}" role="img" aria-label="Where the shots went"><g transform="rotate(180)"><ellipse rx="${a}" ry="${b}" fill="#5b8a3e"/><ellipse rx="27" ry="37" fill="#6b9a49"/><rect x="-1.800" y="-10.500" width="3.600" height="21" fill="#d9c08c"/>${shots.map((s) => `<path d="M0 8.800L${s.x.toFixed(1)} ${s.z.toFixed(1)}" stroke="${s.out ? "#b01c26" : s.runs === 6 ? "#ffd23e" : s.runs === 4 ? "#ffffff" : "#ffffff88"}" stroke-width="${s.runs >= 4 || s.out ? 2 : 1.2}"/>`).join("")}</g></svg>`;
   }
 
   /* --------------------------------------------------------------- presses */
@@ -370,14 +373,14 @@ export class UI {
   }
   conditions(o, wind, side) {
     const w = Math.hypot(wind[0], wind[2]);
-    const a = Math.round((Math.atan2(wind[0], -wind[2]) * 180) / Math.PI);
+    const a = Math.round((Math.atan2(-wind[0], wind[2]) * 180) / Math.PI); // as we see it
     $("cond").innerHTML = `${esc(PITCHES[o.pitch].name)} · ${esc(WEATHERS[o.weather].name)}${w >= 2 ? ` · <svg viewBox="0 0 24 24" style="transform:rotate(${a}deg)" aria-hidden="true"><path d="M12 21V4M5 11l7-7 7 7"/></svg> ${Math.round(w * (settings.units === "mph" ? 2.237 : 3.6))}` : ""}`;
     this.side = side;
     return OUTFIELDS[o.outfield];
   }
   map(men, ground, shot = null) {
     const { square: a, straight: b } = ground;
-    $("map").innerHTML = `<svg viewBox="${-a - 3} ${-b - 3} ${2 * a + 6} ${2 * b + 6}"><ellipse rx="${a}" ry="${b}" fill="#3f7a35" fill-opacity=".86" stroke="#fff" stroke-width="2.200"/><rect x="-2.400" y="-11" width="4.800" height="22" fill="#e2cb98"/>${shot ? `<path d="M0 8.800L${shot.x.toFixed(1)} ${shot.z.toFixed(1)}" stroke="${shot.out ? "#ff5a64" : "#fff"}" stroke-width="3.400" stroke-linecap="round"/>` : ""}${men.map((m) => `<circle cx="${m.x.toFixed(1)}" cy="${m.z.toFixed(1)}" r="4.300" fill="${m.keeper || m.bowler ? "#10161b" : "#ffd23e"}" stroke="#10161b" stroke-width="1"/>`).join("")}<circle cx="0" cy="8.800" r="4.300" fill="#fff" stroke="#10161b" stroke-width="1.400"/></svg>`;
+    $("map").innerHTML = `<svg viewBox="${-a - 3} ${-b - 3} ${2 * a + 6} ${2 * b + 6}"><g transform="rotate(180)"><ellipse rx="${a}" ry="${b}" fill="#3f7a35" fill-opacity=".86" stroke="#fff" stroke-width="2.200"/><rect x="-2.400" y="-11" width="4.800" height="22" fill="#e2cb98"/>${shot ? `<path d="M0 8.800L${shot.x.toFixed(1)} ${shot.z.toFixed(1)}" stroke="${shot.out ? "#ff5a64" : "#fff"}" stroke-width="3.400" stroke-linecap="round"/>` : ""}${men.map((m) => `<circle cx="${m.x.toFixed(1)}" cy="${m.z.toFixed(1)}" r="4.300" fill="${m.keeper || m.bowler ? "#10161b" : "#ffd23e"}" stroke="#10161b" stroke-width="1"/>`).join("")}<circle cx="0" cy="8.800" r="4.300" fill="#fff" stroke="#10161b" stroke-width="1.400"/></g></svg>`;
   }
   /** Things that only show while the ball is being bowled. */
   live(on) {

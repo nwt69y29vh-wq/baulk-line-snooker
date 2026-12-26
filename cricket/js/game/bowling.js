@@ -116,9 +116,8 @@ export function release(p, env, level, luck) {
   const { bowler, left } = p;
   const k = KINDS[p.kind];
   const m = left ? -1 : 1; // a left-hander's off side is the other way
-  // Right arm over, or left arm over; round the wicket when that suits.
-  const over = bowler.left ? -1 : 1;
-  const from = [over * (bowler.spin ? 0.42 : 0.5), bowler.h, -PITCH.half + PITCH.popping + (bowler.spin ? 0.02 : -0.02)];
+  // Over the wicket or round it, whichever brings him in from outside off.
+  const from = [m * (!!bowler.left === left ? 0.36 : 0.86), bowler.h, -PITCH.half + PITCH.popping + (bowler.spin ? 0.02 : -0.02)];
   const move = level.move;
   // Spin about x: positive is top spin for a ball going toward +z. Side turn is
   // spin about the line of flight; seen from the bowler a leg-break turns to +x.

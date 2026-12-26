@@ -13,6 +13,7 @@ import { trace } from "../physics/ball.js";
 import { faceFor, meet, strike } from "../physics/bat.js";
 import { RAD, about, add, clamp, columns, cross, dot, flatten, fromQuat, lerp3, mix, mul, quat, ramp, slerp, smooth, sub, turn, unit } from "../core/vec.js";
 import { choose } from "./shots.js";
+import { STROKES, drawingsOf } from "./strokes.js";
 
 /** Between the world and the batter's frame; the same sum both ways. */
 export const flipP = (p, side) => [-side * p[0], p[1], CREASE - p[2]];
@@ -71,9 +72,9 @@ const CHEST = {
   punch: (c) => [c[0] + 0.32, 1.34, -0.4],
   flick: (c) => [mix(0.3, c[0] + 0.24, 0.6), 1.28, c[2] * 0.45],
   cut: (c) => [c[0] + 0.74, 1.26, -0.3],
-  pull: (c) => [c[0] + 0.46, 1.34, -0.24],
-  sweep: (c) => [mix(0.3, c[0] + 0.24, 0.5), 0.9, 0.36],
-  reverse: (c) => [mix(0.3, c[0] + 0.24, 0.5), 0.9, 0.36],
+  pull: (c) => [c[0] + 0.46, 1.34, -0.16],
+  sweep: (c) => [mix(0.3, c[0] + 0.24, 0.5), 0.92, 0.3],
+  reverse: (c) => [mix(0.3, c[0] + 0.24, 0.5), 0.92, 0.3],
   scoop: (c) => [c[0] + 0.3, 1.0, 0.3],
 };
 /** How far back the bat goes, and through, radians. */
@@ -83,7 +84,7 @@ const ARC = { drive: [2.35, 2.5], slog: [2.5, 2.9], punch: [2.0, 1.5], flick: [2
  * A swing as a function of time, in the batter's frame.
  * @param c  middle of the ball at the meeting point   @param d,n  bat there
  */
-export function swingOf({ c, d, n, speed, body, t0, hit, soft, shift = null }) {
+export function swingOf({ c, d, n, speed, body, t0, hit, soft, shift = null, from = LIFTED }) {
   const k = cross(d, n); // turning about this sweeps the blade along its face
   const o = add(add(c, d, -BAT.sweet), n, -(BALL.r + BAT.thick + 0.003));
   let [back, through] = ARC[body];
@@ -94,7 +95,6 @@ export function swingOf({ c, d, n, speed, body, t0, hit, soft, shift = null }) {
   // Hands and wrists both add to the speed of the blade's middle.
   const lever = BAT.sweet + grip * clamp(dot(cross(k, sub(o, pivot)), n), 0, 0.7);
   const w = Math.min(speed / lever, (2.7 * back) / T);
-  const from = LIFTED;
   const end = FINISH[body](c);
   end.d = unit(end.d);
   end.n = unit(flatten(end.n, end.d));
@@ -123,6 +123,24 @@ export function swingOf({ c, d, n, speed, body, t0, hit, soft, shift = null }) {
 /** Bat in the world. */
 export const batToWorld = (b, side) => ({ o: flipP(b.o, side), d: flipD(b.d, side), n: flipD(b.n, side) });
 
+/** Where a ball will be, as a batter sees it: at each distance in front of the
+ *  crease, in his own frame; and how full it is. */
+function sight(track, delivery, now, side) {
+  const whenZ = (z) => track.when(CREASE - z) ?? (z > 0 ? now : track.end);
+  const len = delivery.pitched && !delivery.full ? delivery.pitched.from : delivery.pitched ? Math.max(-1, delivery.pitched.from) : -2;
+  return { whenZ, len, at: (z) => flipP(track.at(whenZ(z)), side) };
+}
+/** Every drawn stroke that some swipe could bring out for this ball. */
+export function strokesFor({ delivery, side, foot = null }) {
+  const s = sight(delivery.track, delivery, 0, side);
+  const out = new Set();
+  for (let az = -180; az < 180; az += 15) for (const power of [0.08, 0.5, 0.95]) for (const up of power > 0.6 ? [true, false] : [false]) {
+    const c = choose({ az, power, up, len: s.len, off: (z) => -s.at(z)[0], height: (z) => s.at(z)[1], spin: delivery.plan.bowler.spin, foot });
+    for (const n of drawingsOf(c.shot.id, c.az, up && (c.shot.loft || 0) > 0)) out.add(n);
+  }
+  return [...out];
+}
+
 /**
  * Plan and play a shot.
  * @param {object} q
@@ -145,20 +163,23 @@ export function play(q) {
   const b0 = pitched ? real.state(now) : { ...delivery.ball, ...real.state(now), swing: delivery.ball.swing, seam: 0 };
   if (!pitched) b0.w = b0.w.map((w, i) => w * (i === 2 ? 0.75 : 1));
   const guess = trace(b0, env, { t0: now, time: 1.6, dt: 1 / 300, stop: (_, b) => b.p[2] > PITCH.half + 1.5 });
-  const whenZ = (z) => guess.when(CREASE - z) ?? (z > 0 ? now : guess.end);
-  const ballAt = (z) => flipP(guess.at(whenZ(z)), side);
-  const len_ = delivery.pitched && !delivery.full ? delivery.pitched.from : delivery.pitched ? Math.max(-1, delivery.pitched.from) : -2;
+  const { whenZ, at: ballAt, len: len_ } = sight(guess, delivery, now, side);
 
   const up = q.up ?? q.power > LOFT_FROM;
   const { shot, az, control } = choose({ az: q.az, power: q.power, up, len: len_, off: (z) => -ballAt(z)[0], height: (z) => ballAt(z)[1], spin: delivery.plan.bowler.spin, foot });
 
-  // Where along the ball's path to meet it: near the shot's favourite height.
+  // Where along the ball's path to meet it: near the shot's favourite height,
+  // and as close as can be to one of the ways the stroke has been drawn.
   let best = null;
-  for (let i = 0; i <= 12; i++) {
-    const z = mix(shot.z[0], shot.z[1], i / 12);
-    const p = ballAt(z);
-    const cost = Math.abs(p[1] - shot.want) + 0.12 * Math.abs(i / 12 - 0.6) + (p[1] < 0.07 ? 0.3 : 0);
-    if (!best || cost < best.cost) best = { cost, z, p };
+  for (const name of drawingsOf(shot.id, az, up && (shot.loft || 0) > 0)) {
+    const w = STROKES[name].c;
+    const cross_ = shot.bat === "h";
+    for (let i = 0; i <= 16; i++) {
+      const z = mix(Math.min(shot.z[0], w[2] - 0.3), Math.max(shot.z[1], w[2] + 0.3), i / 16);
+      const p = ballAt(z);
+      const cost = Math.abs(p[1] - w[1]) * (cross_ ? 1.6 : 0.8) + 0.16 * Math.abs(z - w[2]) + (p[1] < 0.07 ? 0.3 : 0);
+      if (!best || cost < best.cost) best = { cost, z, p, name };
+    }
   }
   const tc = whenZ(best.z);
 
@@ -208,7 +229,7 @@ export function play(q) {
 
   const swing = swingOf({ c, d, n, speed, body: shot.body, t0, hit, soft: shot.soft && shot.body !== "cut", shift });
   const out = {
-    shot, az, control, lofted, power: p, speed, side, now, tc, hit, early, swing, c, stretch, aim,
+    shot, drawing: best.name, az, control, lofted, power: p, speed, side, now, tc, hit, early, swing, c, stretch, aim,
     batAt: (t) => batToWorld(swing.at(t), side),
     contact: null, after: null,
     timing: rate(early, win),

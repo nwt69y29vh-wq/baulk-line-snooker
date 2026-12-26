@@ -1,6 +1,6 @@
 /**
  * director.js: the television side of it. During the delivery there is one
- * camera, behind the batter. Once a passage of play is known, `cut` edits it:
+ * camera, front on, and it does not move. Once a passage of play is known, `cut` edits it:
  * a list of shots, each with a camera, a stretch of the ball's clock and a
  * speed. `aim` then says where a camera is at any moment. No state is kept
  * between frames, so a replay is just another shot.
@@ -19,35 +19,45 @@ function soft(play, t, back = 0.12, ahead = 0.2) {
   return s;
 }
 const flat = (v) => unit([v[0], 0, v[2]]);
-const HEIGHTS = { low: [1.75, 6.6, 30], standard: [2.5, 7.4, 30], high: [4.3, 8.2, 31] };
 
-/** Behind the batter: the view the game is played from. */
-export function batView({ side, height = "standard", t = 0, time = 0, spin = false }) {
-  const [h, back, fov] = HEIGHTS[height] || HEIGHTS.standard;
-  const push = ramp(t, -2.6, 0.1); // easing in with the run-up
-  const sway = [Math.sin(time * 0.7) * 0.012, Math.sin(time * 0.93 + 1) * 0.009];
-  return {
-    pos: [0.16 * side + sway[0], h + 0.12 * (1 - push) + sway[1], PITCH.half + back - 0.45 * push],
-    look: [0.05 * side, height === "high" ? 0.45 : 0.86, -1.6],
-    fov: fov - 1.2 * push + (spin ? 0 : 0),
-  };
+/**
+ * The view the game is played from, and it never moves: the main camera of a
+ * broadcast, high behind the bowler's arm on a long lens, square on to the
+ * batter. He fills the upper half; the bowler runs in from below.
+ */
+const MAIN = [0, 11.2, -82];
+const TALL = 4.4; // metres of the batter's world from top to bottom of the picture
+export function mainView(side = 1) {
+  const look = [0.12 * side, 0.27, CREASE];
+  return { pos: MAIN.slice(), look, fov: 2 * Math.atan(TALL / 2 / dist(MAIN, look)) * deg };
 }
+/** Closer, from the same place: `tall` metres in the picture round a point. */
+const tight = (at, tall) => ({ pos: MAIN.slice(), look: at, fov: 2 * Math.atan(tall / 2 / dist(MAIN, at)) * deg });
 
 /** Every camera the director can call for. Each gives { pos, look, fov }. */
 const CAMS = {
-  /** Still behind the batter, turning to follow. */
-  bat({ play, side, height }, t) {
-    const v = batView({ side, height, t });
-    const b = soft(play, t, 0.02, 0.12);
-    const k = ramp(t, play.t, play.t + 0.6);
-    const far = Math.max(0, dist(b, v.pos));
-    return { pos: v.pos, look: lerp3(v.look, b, k * 0.85), fov: mix(v.fov, clamp(900 / (far + 20), 20, 34), k) };
+  /** The main camera, holding still for the contact and then panning after the
+   *  ball, easing out to keep it and the fielders in the picture. */
+  bat({ play, side }, t) {
+    const v = mainView(side);
+    if (!play.hit) return v;
+    const b = soft(play, t, 0.03, 0.1);
+    const k = smooth((t - play.t) / 0.62);
+    const near = Math.max(18, dist(b, v.pos));
+    const tall = mix(TALL, mix(13, 20, clamp(b[1] / 20)), k);
+    // It may run ahead of the pan, but not out of the picture.
+    const off = Math.abs(b[0] - v.look[0]);
+    const room = tall * 0.17;
+    // The operator needs a moment to go with it, so the pan always starts from rest.
+    const late = smooth((t - play.t) / 0.24);
+    const go = Math.max(k, off > room ? (1 - room / off) * late : 0);
+    return { pos: v.pos, look: [mix(v.look[0], b[0], go), mix(v.look[1], Math.max(0.5, b[1] * 0.9), k), mix(v.look[2], b[2], go)], fov: Math.min(46, 2 * Math.atan(tall / 2 / mix(dist(v.look, v.pos), near, k)) * deg) };
   },
   /** High behind one end, long lens, following the ball. */
-  gantry({ play, end, ground }, t, u, s) {
-    const e = s.end ?? end;
+  gantry({ play, ground }, t, u, s) {
+    const e = s.end ?? 1;
     const b = soft(play, t, 0.16, 0.26);
-    const pos = [Math.sign(b[0]) * -3, 25, e * (ground.straight + 22)];
+    const pos = [Math.sign(b[0]) * -3, 24, e * (ground.straight + 20)];
     const d = dist(b, pos);
     const wide = mix(12, 20, clamp(b[1] / 24)) + (s.wide || 0);
     return { pos, look: [b[0] * 0.97, Math.max(0.6, b[1] * 0.86), b[2]], fov: clamp(2 * Math.atan(wide / 2 / d) * deg * 1.35, 8, 34) };
@@ -101,42 +111,41 @@ const CAMS = {
   },
   /** A fielder waiting under it, or going down for it. */
   man({ play }, t, u, s) {
-    const p = play.field.fielded || ballAt(play, play.field.t);
+    const p = s.at || play.field.fielded || ballAt(play, play.field.t);
+    const when = s.time ?? play.field.t;
     const from = flat([-p[0], 0, CREASE - p[2]]);
     const sideways = cross([0, 1, 0], from);
     const pos = add(add([p[0], 0, p[2]], from, s.near || 6.4), sideways, 1.9);
     const b = ballAt(play, t);
-    const k = clamp(1 - (play.field.t - t) / 0.7);
+    const k = clamp(1 - (when - t) / 0.7);
     const hold = [p[0], Math.max(1.05, p[1] * 0.7 + 0.35), p[2]];
     return { pos: [pos[0], s.low ? 1.0 : 1.75, pos[2]], look: lerp3(lerp3(hold, [b[0], Math.min(b[1], 6), b[2]], 0.15), hold, clamp(k)), fov: mix(38, 29, smooth(k)) };
   },
-  /** The batter from the bowler's end, through a long lens. */
+  /** The batter, tighter on the main camera. */
   face({ side }, t, u, s) {
-    return { pos: [side * 0.9, 4.3, -PITCH.half - 13.5], look: [-side * 0.2, s.y ?? 1.0, CREASE], fov: mix(s.fov || 7.6, (s.fov || 7.6) * 0.9, u) };
+    return tight([-side * 0.25, s.y ?? 1.0, CREASE], mix(s.tall || 3.3, (s.tall || 3.3) * 0.93, u));
   },
-  /** Close by the batter, front quarter, low: the contact. */
+  /** The contact again: pushing in on the bat. */
   crease({ side, play }, t, u, s) {
-    const a = mix(s.a0 ?? 0.55, s.a1 ?? 0.95, u);
-    const r = s.r || 5.2;
-    return { pos: [Math.sin(a) * r * side, s.h || 1.15, CREASE - Math.cos(a) * r], look: [side * 0.05, s.y ?? 0.95, CREASE - 0.35], fov: s.fov || 27 };
+    const c = play.stroke?.contact ? ballAt(play, play.t) : [-side * 0.2, 0.8, CREASE];
+    return tight([mix(-side * 0.25, c[0], 0.35), mix(0.98, c[1], 0.25), CREASE], mix(s.from || 3.7, s.to || 2.7, smooth(u * 1.3)));
   },
-  /** By the striker's stumps, looking up the pitch or across it. */
-  stumps({ side }, t, u, s) {
-    return { pos: [side * mix(1.7, 1.35, u), 0.52, PITCH.half + mix(2.7, 2.3, u)], look: [0, 0.52, PITCH.half - 0.4], fov: 34 };
+  /** The stumps, tight, as they go. */
+  stumps(ctx, t, u) {
+    return tight([0, 0.62, PITCH.half], mix(2.5, 1.95, smooth(u)));
   },
   /** Leg before: down the line of the stumps. */
   line({ play }, t, u) {
-    return { pos: [0, mix(2.5, 1.9, u), -4.5], look: [0, 0.35, PITCH.half], fov: 17 };
+    return { pos: [0, mix(2.6, 2.3, u), -5.5], look: [0, 0.45, PITCH.half], fov: 16 };
   },
   /** The umpire's signal. */
   umpire({}, t, u) {
-    return { pos: [1.5, 1.75, -PITCH.half + 5.4], look: [0, 1.32, -PITCH.half - 1.5], fov: mix(27, 24, u) };
+    return { pos: [0.5, 1.75, -PITCH.half + 5.8], look: [-0.1, 1.3, -PITCH.half - 1.5], fov: mix(25, 22.5, u) };
   },
   /** The bowler, before or after. */
   bowler({ play, cast }, t, u) {
-    const b = cast.bowler.group.position;
-    const h = cast.bowler.joints?.head || [0, 1.6, 0];
-    return { pos: [b.x + 1.8, 1.55, b.z + 5.4], look: [b.x, h[1] * 0.78, b.z], fov: 26 };
+    const [x, , z] = cast.bowler.at;
+    return { pos: [x + 0.9, 1.5, z + 7.6], look: [x, 1.12, z], fov: mix(21, 19, u) };
   },
   /** The people it landed among. */
   crowd({ play, ground }, t, u) {
@@ -147,7 +156,7 @@ const CAMS = {
   /** Runners, from square of the wicket. */
   runs({ side, cast }, t) {
     // with the striker, and whichever wicket is nearer
-    const z = clamp(cast.striker.group.position.z, -9.6, 9.6);
+    const z = clamp(cast.striker.at[2], -9.6, 9.6);
     return { pos: [-side * 25, 5.6, z * 0.35], look: [0, 0.4, z * 0.8], fov: 33 };
   },
 };
@@ -169,37 +178,43 @@ export function cut(ctx) {
   const f = play.field;
   const end = play.end;
   const e = f ? ballAt(play, Math.min(f.t ?? end, end)) : null;
-  // Straight hits are followed from behind the batter, the rest from where the
-  // ball stays in front of the camera.
-  const straight = e ? e[2] < CREASE - 6 : false;
-  ctx.end = straight ? 1 : -1;
+  // A ball hit back past the bowler comes at the main camera and over it: pick
+  // it up from the other end. The rest the main camera can follow.
+  const straight = e ? e[2] < -4 : false;
   const again = (o = {}) => replayOf(ctx, o);
   const wants = (big) => replays === "always" || (replays === "big" && big);
+  /** From the bat to `until`: pan with it, then change ends if need be. */
+  const follow = (until, o = {}) => {
+    if (!straight) return out.push(shot("bat", T - 0.03, until, 1, o));
+    const turn = Math.min(until - 0.3, T + 0.62);
+    out.push(shot("bat", T - 0.03, turn, 0.8, o));
+    out.push(shot("gantry", turn, until, 1, { wide: 5, ...o, shake: false }));
+  };
 
   if (play.out?.how === "bowled") {
     const t = play.out.t;
-    out.push(shot("bat", T - 0.02, t + 0.35, 0.55));
-    out.push(shot("stumps", t - 0.1, t + 0.9, tv ? 0.3 : 0.6, { shake: true }));
-    out.push(shot("bowler", t + 0.6, t + 2.0, 1, { book: true }));
-    if (tv) out.push(shot("face", t + 1.7, t + 3.4, 1, { fov: 6.4, y: 1.15 }));
+    out.push(shot("bat", T - 0.02, t + 0.45, 0.6));
+    out.push(shot("stumps", t - 0.09, t + 0.8, tv ? 0.26 : 0.6, { shake: true }));
+    out.push(shot("bowler", t + 0.7, t + 2.1, 1, { book: true }));
+    if (tv) out.push(shot("face", t + 1.5, t + 3.1, 1));
     if (wants(true)) out.push(...again({ stumps: true }));
     return out;
   }
   if (play.out?.how === "lbw") {
     const t = play.t;
-    out.push(shot("bat", t - 0.02, t + 0.55, 0.75));
-    out.push(shot("bowler", t + 0.4, t + 1.6, 1));
-    out.push(shot("umpire", t + 0.9, t + 2.7, 1, { book: true }));
+    out.push(shot("bat", t - 0.02, t + 0.75, 0.8));
+    out.push(shot("umpire", t + 0.7, t + 2.6, 1, { book: true }));
+    if (tv) out.push(shot("bowler", t + 1.9, t + 3.1, 1));
     if (replays !== "off") out.push(shot("line", Math.max(0.02, t - 0.62), t + 0.02, 0.3, { replay: true, track: "lbw", wipe: true, hold: 1.7, label: "Ball tracking" }));
     return out;
   }
   if (!play.hit) {
     // Left alone, or beaten.
     const t = play.t;
-    const near = play.beaten || play.padded;
-    out.push(shot("bat", t - 0.02, t + (near ? 0.55 : 0.35), 0.9, { book: true }));
+    const close = play.beaten || play.padded;
+    out.push(shot("bat", t - 0.02, t + (close ? 0.6 : 0.45), 0.9, { book: true }));
     if (play.extra === "wide") out.push(shot("umpire", t + 0.25, t + 1.75, 1));
-    else if (near && tv) out.push(shot("face", t + 0.25, t + 1.45, 1, { fov: 7.4 }));
+    else if (close && tv) out.push(shot("face", t + 0.35, t + 1.4, 1));
     if (play.lbw && replays === "always") out.push(shot("line", Math.max(0.02, t - 0.62), t + 0.02, 0.3, { replay: true, track: "lbw", wipe: true, hold: 1.4, label: "Ball tracking" }));
     return out;
   }
@@ -209,49 +224,47 @@ export function cut(ctx) {
   if (play.boundary === 6) {
     const tc = f.t;
     const long = tc - T;
-    out.push(shot("bat", T - 0.03, T + 0.24, crisp ? 0.3 : 0.6, { shake: crisp }));
-    if (!tv) {
-      out.push(shot("gantry", T + 0.2, tc + 0.7, 1, { wide: 6 }));
-      out.push(shot("umpire", tc + 0.6, tc + 2.2, 1, { book: true }));
-    } else {
-      const a = T + 0.24 + long * (0.3 + 0.1 * luck());
-      out.push(luck() < 0.62 || !straight ? shot("gantry", T + 0.2, a, 1, { wide: 5 }) : shot("crease", T + 0.12, a, 1, { a0: 0.75, a1: 0.5, r: 5.6 }));
-      out.push(luck() < 0.72 ? shot("chase", a, T + long * 0.8, 1) : shot("sky", a, T + long * 0.8, 1));
-      out.push(shot("over", T + long * 0.78, play.after.end + 0.8, 0.8));
-      out.push(shot("umpire", tc + 0.75, tc + 2.3, 1, { book: true }));
-      out.push(shot("face", tc + 1.4, tc + 2.8, 1, { fov: 6.8, y: 1.2 }));
+    const land = play.after.end;
+    if (!tv) follow(tc + 0.6, { shake: crisp });
+    else {
+      follow(T + long * (0.46 + 0.08 * luck()), { shake: crisp });
+      out.push(luck() < 0.7 ? shot("chase", T + long * 0.5, T + long * 0.8, 1) : shot("sky", T + long * 0.5, T + long * 0.8, 1));
+      out.push(shot("over", T + long * 0.78, land + 0.8, 0.8));
     }
+    out.push(shot("umpire", tc + 0.75, tc + 2.3, 1, { book: true }));
+    if (tv) out.push(shot("face", tc + 1.4, tc + 2.7, 1));
     if (wants(true)) out.push(...again());
     return out;
   }
   if (play.boundary === 4) {
     const tc = f.t;
     const long = tc - T;
-    out.push(shot("bat", T - 0.03, T + 0.24, crisp ? 0.36 : 0.7));
-    if (!tv) out.push(shot("gantry", T + 0.2, tc + 0.5, 1, { wide: 4 }));
+    if (!tv) follow(tc + 0.4, { shake: crisp });
     else {
-      out.push(shot(Math.abs(e[0]) > 40 && luck() < 0.35 ? "side" : "gantry", T + 0.2, T + long * 0.46, 1));
-      out.push(shot("chase", T + long * 0.46, T + long * 0.82, 1));
+      follow(T + long * 0.5, { shake: crisp });
+      out.push(Math.abs(e[0]) > 40 && luck() < 0.35 ? shot("side", T + long * 0.5, T + long * 0.82, 1) : shot("chase", T + long * 0.5, T + long * 0.82, 1));
       out.push(shot("rope", Math.max(T + long * 0.8, tc - 0.9), tc + 0.35, 0.42, { off: 5.5, span: 3.2 }));
     }
     out.push(shot("umpire", tc + 0.55, tc + 2.05, 1, { book: true }));
-    if (tv) out.push(shot("face", tc + 1.2, tc + 2.4, 1, { fov: 7 }));
+    if (tv) out.push(shot("face", tc + 1.2, tc + 2.3, 1));
     if (wants(crisp || replays === "always")) out.push(...again());
     return out;
   }
   if (f.caught) {
     const tc = f.t;
-    const quick = tc - T < 0.95;
-    out.push(shot("bat", T - 0.03, T + (quick ? 0.18 : 0.3), 0.6));
-    if (quick) out.push(shot(f.by === "keeper" || f.by?.startsWith("slip") ? "gantry" : "side", T + 0.12, tc + 0.6, 0.55, { end: -1 }));
-    else {
+    if (tc - T < 0.95) {
+      // too quick for a cut: hold the main camera, and look again after
+      out.push(shot("bat", T - 0.03, tc + 1.0, 0.7, { book: true }));
+      if (f.by !== "keeper" && f.by !== "bowler" && !f.by?.startsWith("slip")) out.push(shot("man", tc - 0.25, tc + 1.4, 0.8));
+      if (tv) out.push(shot("face", tc + 1.1, tc + 2.5, 1));
+    } else {
       const a = Math.max(T + 0.55, tc - (tv ? 1.15 : 0.9));
-      out.push(shot("gantry", T + 0.22, a, 1, { wide: 5 }));
-      out.push(shot("man", a, tc - 0.25, 0.85));
+      follow(a);
+      out.push(shot("man", a, tc - 0.2, 0.85));
+      out.push(shot("man", tc - 0.2, tc + 0.42, tv ? 0.38 : 0.7));
+      out.push(shot("man", tc + 0.42, tc + 1.7, 1, { book: true, near: 7.4 }));
+      if (tv) out.push(shot("face", tc + 1.2, tc + 2.6, 1));
     }
-    out.push(shot("man", quick ? tc - 0.3 : tc - 0.25, tc + 0.45, tv ? 0.35 : 0.7));
-    out.push(shot("man", tc + 0.45, tc + 1.7, 1, { book: true, near: 7.4 }));
-    if (tv) out.push(shot("face", tc + 1.2, tc + 2.6, 1, { fov: 6.6, y: 1.15 }));
     if (wants(true)) out.push(...again());
     return out;
   }
@@ -266,38 +279,35 @@ export function cut(ctx) {
     return out;
   }
   const drop = play.events.find((x) => x.what === "drop");
-  out.push(shot("bat", T - 0.03, T + 0.26, 0.75));
-  const follow = !tv || luck() < 0.55 || straight ? "gantry" : luck() < 0.5 ? "side" : "sky";
   if (drop && drop.t - T > 0.8) {
-    out.push(shot("gantry", T + 0.2, drop.t - 0.5, 1, { wide: 5 }));
-    out.push(shot("side", drop.t - 0.5, drop.t + 0.9, 0.6));
-    if (drop.t + 0.9 < end) out.push(shot("gantry", drop.t + 0.9, end, 1, { wide: 8 }));
+    follow(drop.t - 0.4);
+    out.push(shot("man", drop.t - 0.4, drop.t + 0.7, 0.6, { at: drop.p, time: drop.t }));
+    if (drop.t + 0.7 < end) out.push(shot("gantry", drop.t + 0.7, end, 1, { wide: 8, end: straight ? 1 : -1 }));
   } else {
-    const live = ran ? Math.max(tf + 0.4, T + 1.5) : tf + 0.55;
-    out.push(shot(follow, T + 0.2, Math.min(live, end), 1));
-    if (ran && end > live + 0.5) out.push(shot(tv ? "runs" : "gantry", live, end, 1, { wide: 14 }));
+    const live = ran ? Math.max(tf + 0.4, T + 1.5) : tf + 0.6;
+    if (tv && !straight && far > 30 && luck() < 0.35) {
+      out.push(shot("bat", T - 0.03, T + 0.8, 0.9));
+      out.push(shot(luck() < 0.5 ? "side" : "sky", T + 0.8, Math.min(live, end), 1));
+    } else follow(Math.min(live, end));
+    if (ran && end > live + 0.5) out.push(shot(tv ? "runs" : "gantry", live, end, 1, { wide: 14, end: 1 }));
   }
   out[out.length - 1].book = true;
   if (play.out?.how === "run out") {
     const t = play.out.t;
-    const z = play.out.end === "striker";
-    out.push(shot(z ? "stumps" : "umpire", t - 0.35, t + 0.9, 0.35, { shake: true }));
+    out.push(shot(play.out.end === "striker" ? "stumps" : "runs", t - 0.35, t + 0.9, 0.35, { shake: true }));
     out.push(shot("runs", t + 0.5, t + 2.1, 1));
   }
   if (replays === "always") out.push(...again());
   return out;
 }
 
-/** The same ball again, slowly, from somewhere else. */
-function replayOf({ play, luck, style }, { stumps = false } = {}) {
+/** The same ball again, slowly, closer. */
+function replayOf({ play, style }, { stumps = false } = {}) {
   const T = play.t;
-  const a = Math.max(0.03, T - 0.3);
-  if (stumps) return [shot("stumps", Math.max(0.03, T - 0.22), T + 0.7, 0.17, { replay: true, wipe: true, label: "Replay" })];
-  const r = [];
-  const low = luck() < 0.5;
-  r.push(shot("crease", a, T + 0.42, 0.22, { replay: true, wipe: true, label: "Replay", a0: low ? 1.35 : 0.3, a1: low ? 0.9 : 0.75, r: 4.9, h: low ? 0.85 : 1.5 }));
+  if (stumps) return [shot("crease", Math.max(0.03, T - 0.4), T + 0.05, 0.3, { replay: true, wipe: true, label: "Replay" }), shot("stumps", T - 0.05, T + 0.6, 0.14, { replay: true, label: "Replay" })];
+  const r = [shot("crease", Math.max(0.03, T - 0.42), T + 0.5, 0.26, { replay: true, wipe: true, label: "Replay" })];
   if (style !== "standard" && play.boundary === 6) r.push(shot("chase", T + 0.25, T + Math.min(1.5, (play.field.t - T) * 0.6), 0.6, { replay: true, label: "Replay" }));
-  if (play.field?.caught) r.push(shot("man", play.field.t - 0.5, play.field.t + 0.35, 0.28, { replay: true, label: "Replay", low: true, near: 5 }));
+  if (play.field?.caught && play.field.t - T > 0.95) r.push(shot("man", play.field.t - 0.5, play.field.t + 0.35, 0.3, { replay: true, label: "Replay", near: 5.2 }));
   return r;
 }
 

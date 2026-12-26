@@ -2,13 +2,14 @@
  *  air is, the clouds, the floodlights and the rain. */
 import * as THREE from "../../vendor/three.min.js";
 import { clamp, mix } from "../core/vec.js";
+import { light } from "./sprites.js";
 import { noise } from "./textures.js";
 
 const C = (h) => new THREE.Color(h);
 const LOOK = {
-  day: { sun: [-0.42, 0.82, 0.38], sunCol: "#fff1dc", sunInt: 3.5, top: "#2f6fc0", mid: "#7fb2e2", low: "#cfe2ef", fill: 0.62, exposure: 0.98, crowd: 1.0, lamps: 0 },
-  evening: { sun: [-0.8, 0.42, 0.2], sunCol: "#ffc48c", sunInt: 5.2, top: "#40629f", mid: "#c99a8e", low: "#ffcb93", fill: 0.95, exposure: 1.16, crowd: 0.95, lamps: 0.35 },
-  night: { sun: [-0.4, 0.86, 0.34], sunCol: "#eef3ff", sunInt: 3.1, top: "#03060f", mid: "#080f20", low: "#141d33", fill: 0.42, exposure: 1.06, crowd: 0.62, lamps: 1 },
+  day: { sun: [0.72, 0.9, -0.46], sunCol: "#fff1dc", sunInt: 3.5, top: "#2f6fc0", mid: "#7fb2e2", low: "#cfe2ef", fill: 0.62, exposure: 0.98, crowd: 1.0, lamps: 0 },
+  evening: { sun: [0.84, 0.46, -0.4], sunCol: "#ffc48c", sunInt: 5.2, top: "#40629f", mid: "#c99a8e", low: "#ffcb93", fill: 0.95, exposure: 1.16, crowd: 0.95, lamps: 0.35 },
+  night: { sun: [0.5, 0.9, -0.42], sunCol: "#eef3ff", sunInt: 3.1, top: "#03060f", mid: "#080f20", low: "#141d33", fill: 0.42, exposure: 1.06, crowd: 0.62, lamps: 1 },
 };
 const AIR = {
   clear: { cloud: 0.24, dull: 0, haze: 0.25 },
@@ -115,6 +116,15 @@ export class Sky {
     this.kick.intensity = look.night ? 1.15 : look.lamps * 0.6 + 0.12;
     this.kick.color.set(look.night ? "#dfe9ff" : "#bcd3ff");
     this.renderer.toneMappingExposure = look.exposure;
+    // The same light for the players. Under a strong sun it is the sun that
+    // models them; under cloud, or lights from all sides, the sky does.
+    light.uSun.value.copy(look.sun).multiplyScalar(look.power / Math.PI);
+    const sky = look.mid.clone().lerp(look.low, 0.5);
+    const grey = sky.r * 0.3 + sky.g * 0.5 + sky.b * 0.2;
+    sky.lerp(new THREE.Color(grey, grey, grey), 0.55).multiplyScalar(0.62 / Math.max(0.05, grey));
+    light.uSky.value.copy(sky).multiplyScalar(look.night ? 0.5 : look.fill * (0.62 + 0.45 * look.dull));
+    light.uTo.value.copy(look.dir);
+    light.uDark.value = look.night ? 0.42 : 0.62 * (1 - look.dull * 0.75);
     // Light from the whole sky, taken from a picture of it.
     const env = new THREE.Scene();
     const m = this.mat.clone();

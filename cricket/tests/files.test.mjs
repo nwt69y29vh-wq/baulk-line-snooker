@@ -33,5 +33,16 @@ for (const [pages, defaults] of [[CUSTOM, MATCH], [NETS, PRACTICE], [SETUP, SETT
 const code = need.filter((f) => /^js\/(main|audio|game|render|ui\/input)/.test(f) && !/data/.test(f)).map((f) => readFileSync(join(root, f), "utf8")).join("\n") + readFileSync(join(root, "js/ui/ui.js"), "utf8");
 for (const k of [...Object.keys(MATCH), ...Object.keys(PRACTICE), ...Object.keys(SETTINGS)]) assert.match(code, new RegExp(`\\b${k}\\b`), `${k} is never used`);
 console.log("ok  every option in the menus is known to the game");
+const { default: notes } = await import("../js/render/sprites-data.js");
+const { STROKES } = await import("../js/game/strokes.js");
+for (const [k, n] of Object.entries(notes)) {
+  for (const e of ["", "-id"]) assert.ok(existsSync(join(root, `img/players/${n.sheet}${e}.webp`)), `${k} needs the sheet ${n.sheet}`);
+  assert.equal(n.f.length, n.t.length, `${k}: a time for every picture`);
+  assert.ok(n.f.every((f) => f && f[0] >= 0 && f[1] >= 0 && f[0] + f[2] <= n.size[0] && f[1] + f[3] <= n.size[1]), `${k} runs off its sheet`);
+}
+for (const k of Object.keys(STROKES)) assert.ok(notes[`s_${k}`]?.legs, `${k} has not been drawn`);
+const cast = readFileSync(join(root, "js/render/cast.js"), "utf8");
+for (const [, k] of cast.matchAll(/"([bwkmur]_[a-z]+)"/g)) assert.ok(notes[k] || notes[`${k}0`] || k === "u_", `cast.js asks for ${k}`);
+console.log(`ok  ${Object.values(notes).reduce((t, n) => t + n.f.length, 0)} pictures of players are where they should be`);
 for (const k of Object.keys(TEAMS)) assert.ok(existsSync(join(root, `img/flags/${k}.svg`)), `flag for ${k}`);
 console.log(`ok  ${Object.keys(TEAMS).length} countries have flags`);

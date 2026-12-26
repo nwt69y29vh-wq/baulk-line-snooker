@@ -1,8 +1,8 @@
 /**
  * input.js: reads swipes. A swipe is taken as soon as it is clear, not when the
  * finger lifts, so that timing depends on when you play and not on how long you
- * hold on. Direction is that of the finger: up the screen is back past the
- * bowler. Length and speed together are power.
+ * hold on. It gives the angle of the finger on the screen (0 up, 90 right);
+ * main.js knows what that means on the field. Length and speed are power.
  */
 import { clamp } from "../core/vec.js";
 

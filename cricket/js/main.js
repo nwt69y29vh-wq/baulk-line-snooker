@@ -7,7 +7,7 @@ import * as THREE from "../vendor/three.min.js";
 import { CREASE, OUTFIELDS, PITCH, PITCHES, WEATHERS } from "./config.js";
 import { clamp, ramp, seeded, smooth } from "./core/vec.js";
 import * as store from "./core/store.js";
-import { LOFT_FROM, flipP, play as strike } from "./game/batting.js";
+import { LOFT_FROM, play as strike, strokesFor } from "./game/batting.js";
 import { BOWLERS, attack, deliver, describe } from "./game/bowling.js";
 import { FIELDS, setField } from "./game/fielding.js";
 import { Match, TOUR, surprise } from "./game/match.js";
@@ -15,10 +15,8 @@ import { TEAMS } from "./game/teams.js";
 import { ballAt, rule } from "./game/umpire.js";
 import { call, tell } from "./game/words.js";
 import { environment } from "./physics/ball.js";
-import { aim, batView, cut } from "./render/director.js";
-import { newBones, solve } from "./render/rig.js";
+import { aim, cut, mainView } from "./render/director.js";
 import { Stage } from "./render/stage.js";
-import { batterAt, legsOf } from "./render/stances.js";
 import * as sound from "./audio/sound.js";
 import { Swipe } from "./ui/input.js";
 import { UI } from "./ui/ui.js";
@@ -38,7 +36,7 @@ class Game {
       foot: (f) => this.foot(f), loft: () => ((this.up = !this.up), this.tools()),
     });
     this.swipe = new Swipe($("ground"), $("swipe"), settings, {
-      ready: () => this.canHit(), swipe: (az, p) => this.hit(az, p), tap: () => this.tap(),
+      ready: () => this.canHit(), swipe: (angle, p) => this.hit(this.aimOf(angle), p), tap: () => this.tap(),
       early: () => this.mode === "play" && ["wait", "run"].includes(this.phase) && this.ui.hint("Wait until the ball is on its way", 1300),
       up: (p) => this.isUp(p),
     });
@@ -46,13 +44,12 @@ class Game {
     this.phase = "";
     this.time = 0;
     this.last = performance.now();
-    this.bones = newBones();
     this.shots = [];
     this.luck = seeded((Math.random() * 2 ** 31) | 0);
     this.back = [];
 
     /* what helps the batter see the ball */
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.11, 0.155, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.8, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8, toneMapped: false }));
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.15, 0.215, 44).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.8, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8, toneMapped: false }));
     ring.position.y = 0.014;
     ring.renderOrder = 4;
     ring.visible = false;
@@ -75,10 +72,11 @@ class Game {
       } else sound.wake();
     });
     addEventListener("keydown", (e) => this.key(e));
-    await this.build(custom, custom.team, custom.opponent);
+  await this.build(custom, custom.team, custom.opponent);
     this.ui.home();
     this.ui.veil(false);
     requestAnimationFrame((t) => this.loop(t));
+    setTimeout(() => this.stage.library.stock(), 4000);
   }
   fitScreen() {
     this.stage.resize();
@@ -89,6 +87,7 @@ class Game {
   }
   async build(o, batting, bowling) {
     this.stage.build({ o, batting, bowling, side: this.side });
+    await this.stage.library.need("b_portrait");
     this.stage.warm();
     await paint();
   }
@@ -217,7 +216,7 @@ class Game {
     if (o.wind === "calm") weather.wind = 0;
     else if (o.wind !== "auto") weather.wind = Math.max(weather.wind, 6);
     // Direction it blows toward: 180 is from behind the batter down the ground.
-    weather.windDir = { behind: Math.PI, against: 0, left: -Math.PI / 2, right: Math.PI / 2 }[o.wind] ?? this.luck.range(0, 6.28);
+    weather.windDir = { behind: Math.PI, against: 0, left: Math.PI / 2, right: -Math.PI / 2 }[o.wind] ?? this.luck.range(0, 6.28);
     this.env = environment({ pitch: PITCHES[o.pitch], weather, outfield: OUTFIELDS[o.outfield] });
     this.stage.wind = weather.wind;
     this.attack = attack(o.bowling, o.pitch, this.luck);
@@ -237,6 +236,8 @@ class Game {
     this.ui.conditions(o, this.env.wind, this.side);
     this.screen();
     this.newOver();
+    this.ui.veil(true, "Padding up");
+    await Promise.race([this.stage.cast.core(), wait(20000)]);
     this.stage.warm();
     this.mode = "play";
     this.introduce();
@@ -313,12 +314,31 @@ class Game {
     this.stage.field.wickets.forEach((w) => w.reset());
     this.play = null;
     this.stroke = null;
-    this.left = 0;
-    this.lean = 0;
+    this.left = null;
+    this.back = this.goesBack();
+    // Every picture that a swipe at this ball could call for, fetched while the
+    // bowler walks back; he waits for them if the line is slow.
+    this.loaded = false;
+    const d = this.delivery;
+    Promise.race([this.stage.cast.ready(strokesFor({ delivery: d, side: this.side, foot: settings.feet === "manual" ? this.footing : null })), wait(6000)]).then(() => d === this.delivery && (this.loaded = true));
     this.booked = false;
     this.events = [];
     this.from = -Math.min(this.stage.cast.runTime, 3.1);
     this.t = this.from;
+  }
+  /** Would a batter go back to this ball, or forward? */
+  goesBack() {
+    if (settings.feet === "manual" && this.footing) return this.footing === "back";
+    const from = this.delivery.full ? 0 : this.delivery.pitched?.from ?? 0;
+    return from > (this.bowler.spin ? 5.4 : 7.4);
+  }
+  /** A direction on the screen as a direction on the field: 0 back past the
+   *  bowler, positive on the off side. We face the batter, so down the screen
+   *  is down the ground and a right-hander's off side is on our left. */
+  aimOf(angle) {
+    const a = (angle * Math.PI) / 180;
+    const up = settings.aim === "up" ? -Math.cos(a) : Math.cos(a);
+    return (Math.atan2(-Math.sin(a) * this.side, -up) * 180) / Math.PI;
   }
   ready() {
     this.phase = "wait";
@@ -329,7 +349,7 @@ class Game {
     this.trace(null);
     this.stage.shout(null);
     this.stage.venue.cheer(0.04);
-    if (this.teach) this.ui.hint(settings.meter ? "Swipe as the ball reaches the batter. Up is straight; sideways is square" : "Swipe as the ball reaches the batter");
+    if (this.teach) this.ui.hint(settings.meter ? `Swipe where you want to hit it, as the ball reaches the batter. ${settings.aim === "up" ? "Up" : "Down"} is straight back past the bowler` : "Swipe as the ball reaches the batter");
   }
   tools() {
     this.ui.tools({ manual: settings.feet === "manual", loft: settings.loft === "button", practice: this.match?.mode === "practice", foot: this.footing, up: this.up });
@@ -342,7 +362,7 @@ class Game {
     return settings.loft === "button" ? this.up : power > LOFT_FROM;
   }
   canHit() {
-    return this.mode === "play" && this.phase === "ball" && !this.stroke && !this.play && !this.left;
+    return this.mode === "play" && this.phase === "ball" && !this.stroke && !this.play && this.left === null;
   }
   /** The swipe has been read. */
   hit(az, power) {
@@ -352,26 +372,28 @@ class Game {
     const spin = this.bowler.spin;
     this.stroke = strike({
       // a touch takes a moment to get from the glass to here
-      delivery: this.delivery, now: Math.max(0.01, this.t - 0.03 * this.level.clock), az: az * this.side, power, up: this.isUp(power), side: this.side, env: this.env, level: this.level, luck: this.luck,
+      delivery: this.delivery, now: Math.max(0.01, this.t - 0.03 * this.level.clock), az, power, up: this.isUp(power), side: this.side, env: this.env, level: this.level, luck: this.luck,
       foot: settings.feet === "manual" ? this.footing : null, bias: { power: team.power || 1, control: (team.control || 1) * (spin ? team.spin || 1 : 1) },
     });
-    this.stroke.lean = this.lean;
     this.judge();
     sound.swish(this.stroke.speed / 28);
     if (this.stroke.speed > 6) this.buzz(6);
-    this.ui.hide("hint");
+    this.ui.hide("hint", "tools");
   }
   leaveBall() {
-    if (this.mode !== "play" || this.stroke || this.play) return;
-    if (this.phase === "ball" || (this.phase === "run" && this.t > -0.5)) this.left = this.time;
+    if (this.mode !== "play" || this.stroke || this.play || this.left !== null) return;
+    if (this.phase === "ball" || (this.phase === "run" && this.t > -0.5)) {
+      this.left = Math.max(0.05, this.t);
+      this.ui.hide("hint", "tools");
+    }
   }
   /** Both sides have done their part: work out what happens. */
   judge() {
     const { stage, stroke, side, delivery } = this;
-    const lean = this.lean;
-    const gone = this.left;
-    const legs = (t) => legsOf(solve(batterAt({ t, stroke, lean, leave: gone ? 1 : 0 }).pose, this.bones)).map(([a, b, r]) => [flipP(a, side), flipP(b, side), r]);
+    const q = { stroke, back: this.back, leave: this.left };
+    const legs = (t) => stage.cast.legs({ t, ...q });
     this.play = rule({ delivery, stroke, side, env: this.env, ground: stage.ground, level: this.level, luck: this.luck, men: this.men, running: settings.running, legs, stand: (x, z) => stage.venue.height(x, z) });
+    stage.cast.expect(this.play);
     this.schedule();
   }
   /** Everything that will be heard, in order. */
@@ -435,7 +457,7 @@ class Game {
   /** Cut to the television cameras. */
   televise() {
     const { stage, play } = this;
-    this.ctx = { play, side: this.side, ground: stage.ground, style: settings.camera, replays: settings.replays, height: settings.height, luck: this.luck, cast: stage.cast };
+    this.ctx = { play, side: this.side, ground: stage.ground, style: settings.camera, replays: settings.replays, luck: this.luck, cast: stage.cast };
     this.list = cut(this.ctx);
     this.phase = "tv";
     this.at = -1;
@@ -563,8 +585,8 @@ class Game {
     if (this.mode !== "play") return;
     if (e.key === " ") return (e.preventDefault(), this.tap());
     if (e.key === "l") return this.leaveBall();
-    const az = { ArrowUp: 0, ArrowRight: 75, ArrowLeft: -75, ArrowDown: 150 }[e.key];
-    if (az !== undefined && this.canHit()) this.hit(az, e.shiftKey ? 0.97 : 0.62);
+    const angle = { ArrowUp: 0, ArrowRight: 90, ArrowLeft: -90, ArrowDown: 180 }[e.key];
+    if (angle !== undefined && this.canHit()) this.hit(this.aimOf(angle), e.shiftKey ? 0.97 : 0.62);
   }
   pause() {
     if (this.mode !== "play") return;
@@ -661,13 +683,14 @@ class Game {
     const half = this.ui.page && this.ui.page !== "home";
     this.mv = (this.mv ?? 0) + ((half ? 1 : 0) - (this.mv ?? 0)) * Math.min(1, dt * 5);
     const k = smooth(this.mv);
-    const d = 8.6 + 3.2 * k;
-    const y = -0.5 - 0.62 * k;
-    const a = Math.sin(this.time * 0.13) * 0.42;
+    const d = 15 + 5.6 * k;
+    const y = -0.42 - 0.66 * k;
+    const a = Math.sin(this.time * 0.13) * 0.1;
     stage.cast.without();
-    stage.cast.portrait(this.time);
-    stage.look3({ pos: [Math.sin(a) * d, 1.35, 3 + Math.cos(a) * d], look: [0, y, 3], fov: 30 });
-    stage.draw(this.time, dt, [0, 0, 3], 4);
+    // the same way round as in play: we face the batter
+    stage.look3({ pos: [Math.sin(a) * d, 1.5, CREASE - Math.cos(a) * d], look: [0, y, CREASE], fov: 17.4 });
+    stage.cast.portrait(this.time, stage.camera);
+    stage.draw(this.time, dt, [0, 0, PITCH.half], 3);
   }
   /** Move the clock on. */
   step(dt) {
@@ -681,7 +704,7 @@ class Game {
     } else if (this.phase === "wait") {
       this.hold -= dt;
       this.t = this.from;
-      if (this.hold <= 0) {
+      if (this.hold <= 0 && this.loaded) {
         this.phase = "run";
         sound.swell(1);
         if (!this.teach) this.ui.hide("hint");
@@ -701,11 +724,6 @@ class Game {
     } else if (this.phase === "ball") {
       this.t += dt * this.level.clock;
       const k = this.delivery.track;
-      // Reading the length: the batter starts to move before you play.
-      const from = this.delivery.full ? 0 : this.delivery.pitched?.from ?? 0;
-      const short = from > (this.bowler.spin ? 5.4 : 7.7);
-      const want = settings.feet === "manual" && this.footing ? (this.footing === "front" ? 1 : -1) : short ? -1 : 1;
-      if (!this.stroke) this.lean += (want - this.lean) * Math.min(1, dt * this.level.clock * 7) * (this.t > 0.12 ? 1 : 0);
       if (this.ring.visible) {
         const b = k.bounces[0];
         const left = b ? b.t - this.t : -1;
@@ -751,36 +769,26 @@ class Game {
     const { stage } = this;
     const { cast } = stage;
     let v;
-    let focus = [0, 0, 1.5];
-    let reach = 11.5;
-    const bat = this.phase !== "tv" || this.s.cam === "bat";
-    if (this.phase === "intro") {
-      const k = this.clock;
-      const a = 2.5 + k * 0.16;
-      if (k < 2.7) v = { pos: [Math.sin(a) * 58, 26 - k * 3, Math.cos(a) * 62], look: [0, 1, 0], fov: 42 };
-      else v = { pos: [this.side * (2.1 - (k - 2.7) * 0.25), 1.5, CREASE - 4.6], look: [this.side * -0.2, 1.05, CREASE], fov: 30 };
-      if (k < 2.7) (focus = [0, 0, 0]), (reach = 26);
-    } else if (this.phase === "tv") {
+    const tv = this.phase === "tv";
+    const main = !tv || ["bat", "face", "crease", "stumps"].includes(this.s.cam);
+    const arrive = this.phase === "intro" && this.clock < 2.7;
+    if (arrive) {
+      const a = 2.5 + this.clock * 0.16;
+      v = { pos: [Math.sin(a) * 58, 26 - this.clock * 3, Math.cos(a) * 62], look: [0, 1, 0], fov: 42 };
+    } else if (tv) {
       const s = this.s;
-      const u = clamp(this.el / ((s.t1 - s.t0) / s.rate + (s.hold || 0)));
-      v = aim(this.ctx, s, this.t, u);
-      if (!bat) {
-        const b = ballAt(this.play, this.t);
-        const close = ["crease", "stumps", "face", "man", "umpire", "bowler", "line"].includes(s.cam);
-        focus = close ? [v.look[0], 0, v.look[2]] : [b[0], 0, b[2]];
-        reach = close ? 6.5 : 17;
-      }
-    } else v = batView({ side: this.side, height: settings.height, t: this.phase === "wait" || this.phase === "choose" ? -9 : this.t, time: this.time });
-    // Whoever stands between the camera and the batter steps out of the way.
-    const intro = this.phase === "intro" && this.clock >= 2.7;
-    cast.without(...(bat || this.s?.cam === "stumps" ? [cast.keeper, ...this.men.filter((m) => m.name.startsWith("slip") && this.bowler.spin).map((m) => cast.where.get(m))] : intro || this.s?.cam === "umpire" ? [cast.bowler, cast.partner] : []));
+      v = aim(this.ctx, s, this.t, clamp(this.el / ((s.t1 - s.t0) / s.rate + (s.hold || 0))));
+    } else v = mainView(this.side);
+    // The umpire at the bowler's end would stand between us and the batter, as
+    // he never quite does on television.
+    cast.without(...(main && !arrive ? [cast.umpires[0]] : tv && ["umpire", "line", "man", "bowler"].includes(this.s.cam) ? cast.between(v.pos, v.look) : []));
     stage.look3(v);
     const t = this.phase === "intro" ? -9 : this.t;
-    const show = this.phase === "tv";
-    cast.show({ t, play: show ? this.play : null, stroke: this.stroke, lean: this.lean, idle: this.idle, leave: this.left ? clamp((this.time - this.left) / 0.22) : 0, camera: stage.camera, pixels: stage.pixels, cheer: show && this.news?.landmark && this.at === this.list.length - 1 ? 1 : 0 });
+    cast.show({ t, play: tv ? this.play : null, stroke: this.stroke, back: this.back, idle: this.idle, leave: this.left, again: tv && !!this.s.replay, camera: stage.camera, pixels: stage.pixels, cheer: tv && this.news?.landmark && this.at === this.list.length - 1 ? 1 : 0 });
     cast.ball.visible = this.phase !== "intro";
     for (const w of stage.field.wickets) w.pose(t);
-    stage.draw(this.time, dt, focus, reach);
+    const far = v.look[2] < 0 ? -PITCH.half : PITCH.half;
+    stage.draw(this.time, dt, [0, 0, far], 3.4);
   }
 }
 

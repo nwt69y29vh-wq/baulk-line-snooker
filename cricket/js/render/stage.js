@@ -11,11 +11,12 @@ import { Field, RANGE } from "./field.js";
 import { Sky, lookOf } from "./sky.js";
 import { Venue } from "./venue.js";
 import { steady } from "./director.js";
+import { Library } from "./sprites.js";
 
 const TIERS = {
-  low: { dpr: 1.15, shadow: 1024, big: false, lite: true, density: 0.5 },
-  medium: { dpr: 1.7, shadow: 1536, big: false, lite: true, density: 1 },
-  high: { dpr: 2.25, shadow: 2048, big: true, lite: false, density: 1 },
+  low: { dpr: 1.25, shadow: 512, big: false, density: 0.5, room: 50, fine: 0.6 },
+  medium: { dpr: 1.8, shadow: 1024, big: false, density: 1, room: 110, fine: 0.85 },
+  high: { dpr: 2.5, shadow: 1024, big: true, density: 1, room: 200, fine: 1 },
 };
 function guess() {
   const mem = navigator.deviceMemory || 4;
@@ -35,8 +36,9 @@ export class Stage {
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.info.autoReset = true;
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(30, 0.5, 0.12, 1400);
+    this.camera = new THREE.PerspectiveCamera(30, 0.5, 0.5, 1400);
     this.sky = new Sky(r, this.scene);
+    this.library = new Library(r);
     this.quality("auto");
     this.scale = 1;
     this.times = [];
@@ -49,6 +51,11 @@ export class Stage {
     this.auto = q === "auto";
     this.tierName = this.auto ? guess() : q;
     this.tier = TIERS[this.tierName];
+    this.library.room = this.tier.room;
+    if (this.library.fine !== this.tier.fine) {
+      this.library.fine = this.tier.fine;
+      for (const s of [...this.library.sheets.values()]) this.library.drop(s);
+    }
     const m = this.sky.sun.shadow;
     if (m.mapSize.x !== this.tier.shadow) {
       m.mapSize.set(this.tier.shadow, this.tier.shadow);
@@ -110,7 +117,7 @@ export class Stage {
       this.who = who;
       const luck = seeded(batting.charCodeAt(0) + bowling.charCodeAt(1) * 5);
       const squads = { [batting]: squad(batting, luck), [bowling]: squad(bowling, luck) };
-      this.cast = new Cast(this.scene, { batting, bowling, kit: o.kit, ballKind: kind, squads, side, lite: this.tier.lite, look: this.look });
+      this.cast = new Cast(this.scene, { batting, bowling, kit: o.kit, ballKind: kind, squads, side, look: this.look, library: this.library });
     } else this.cast.setHand(side);
     this.names(`${TEAMS[batting].code} v ${TEAMS[bowling].code}`);
     this.score(TEAMS[batting].code, TEAMS[bowling].code, "", this.host.ground.city, TEAMS[batting].kit.shirt);
@@ -165,9 +172,9 @@ export class Stage {
   }
   draw(time, dt, focus, reach) {
     if (this.lost) return;
+    this.library.tick();
     this.shake *= Math.exp(-dt * 7);
     this.sky.update(time, this.camera, focus, reach);
-    this.cast?.shadows(focus, reach);
     this.field?.update(time);
     this.venue?.update(time, dt, this.wind);
     this.renderer.render(this.scene, this.camera);
