@@ -34,11 +34,16 @@ h1,h2,p{margin:0}
 h2{font-size:22px;line-height:1.05}
 output{font-family:var(--cond);font-weight:700;font-variant-numeric:tabular-nums}
 
-/* ---------------------------------------------------------- left stack */
-#stack{position:fixed;left:var(--l);top:calc(50% - 34px);transform:translateY(-50%);display:grid;gap:var(--gap);z-index:4;transition:opacity .25s,transform .35s cubic-bezier(.2,.8,.2,1)}
-.tool{position:relative;width:var(--tool);height:var(--tool);display:grid;justify-items:center;align-content:center;gap:3px;background:linear-gradient(rgba(28,38,32,.92),rgba(9,15,12,.92));border-radius:8px;box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 0 0 1px rgba(0,0,0,.5),0 5px 14px rgba(0,0,0,.4);overflow:hidden;touch-action:none}
-.tool svg{width:clamp(25px,7.9vh,33px);height:clamp(25px,7.9vh,33px)}
-.tool span{position:relative;font:700 clamp(13px,3.8vh,15px)/1 var(--cond);color:var(--dim)}
+/* -------------------------------------------------------------- the rail
+   Aim, spin and power stand above Strike, where the right thumb already is.
+   The one that is open takes the place of the column, no wider than Strike
+   (spin: a little), so that the table stays in sight. */
+#rail{position:fixed;right:calc(var(--r) - 4px);top:calc(var(--t) + 54px);bottom:calc(var(--b) + var(--strike) + 30px);display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-end;gap:6px;z-index:4;pointer-events:none;transition:opacity .25s,transform .35s cubic-bezier(.2,.8,.2,1)}
+#rail>*{pointer-events:auto}
+#stack{display:grid;gap:var(--gap);grid-auto-rows:minmax(0,var(--tool));flex:0 1 auto;min-height:0;margin-right:calc((var(--strike) + 24px - var(--tool))/2)}
+.tool{position:relative;width:var(--tool);height:100%;display:grid;justify-items:center;align-content:center;gap:3px;background:linear-gradient(rgba(28,38,32,.92),rgba(9,15,12,.92));border-radius:8px;box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 0 0 1px rgba(0,0,0,.5),0 5px 14px rgba(0,0,0,.4);overflow:hidden;touch-action:none}
+.tool svg{width:clamp(23px,7.4vh,33px);height:clamp(23px,7.4vh,33px)}
+.tool span{position:relative;font:700 clamp(13px,3.6vh,15px)/1 var(--cond);color:var(--dim)}
 .tool .dot{fill:currentColor;stroke:none}
 .tool:active{background:var(--lift2)}
 .tool[aria-expanded=true]{background:#fff;color:var(--ink)}
@@ -46,48 +51,66 @@ output{font-family:var(--cond);font-weight:700;font-variant-numeric:tabular-nums
 .tool.small{width:46px;height:46px;touch-action:manipulation}
 .tool.small svg{width:28px;height:28px}
 #mini-power{position:absolute;inset:auto 0 0 0;height:42%;background:linear-gradient(rgba(246,207,76,.62),rgba(214,150,30,.42));border-top:2px solid var(--gold)}
-#mini-power-n{position:relative;font-size:clamp(25px,7.9vh,33px);line-height:1;font-variant-numeric:tabular-nums}
+#mini-power-n{position:relative;font-size:clamp(23px,7.4vh,33px);line-height:1;font-variant-numeric:tabular-nums}
 #t-power span{color:var(--text)}
 #t-power[aria-expanded=true] :is(b,span){color:var(--ink)}
-.waiting #stack{opacity:0;transform:translate(-30px,-50%);pointer-events:none}
+/* With one of them open, the buttons are its tabs. */
+#rail:has(.panel:not([hidden])) #stack{grid-auto-flow:column;grid-auto-rows:34px;grid-auto-columns:minmax(0,1fr);gap:4px;width:calc(var(--strike) + 24px);margin:0;flex:none}
+#rail:has(.panel:not([hidden])) .tool{width:auto;border-radius:7px}
+#rail:has(.panel:not([hidden])) .tool span{display:none}
+#rail:has(.panel:not([hidden])) .tool svg{width:23px;height:23px}
+#rail:has(.panel:not([hidden])) #mini-power-n{font-size:21px}
+.waiting #rail{opacity:0;transform:translateX(30px);pointer-events:none}
+.waiting #rail>*{pointer-events:none}
 .waiting #strike{opacity:0;transform:scale(.8);pointer-events:none}
 
-.panel{position:fixed;left:calc(var(--l) + var(--tool) + 10px);top:calc(50% - 34px);transform:translateY(-50%);z-index:5;background:var(--panel);border-radius:10px;box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 0 0 1px rgba(0,0,0,.55),0 14px 40px rgba(0,0,0,.55);padding:13px 15px 15px;touch-action:none;max-height:calc(100% - 92px);animation:out .18s cubic-bezier(.2,.8,.2,1)}
-@keyframes out{from{opacity:0;translate:-12px 0}}
+.panel{background:var(--panel);border-radius:10px;box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 0 0 1px rgba(0,0,0,.55),0 10px 28px rgba(0,0,0,.5);touch-action:none;animation:out .18s cubic-bezier(.2,.8,.2,1)}
+@keyframes out{from{opacity:0;translate:12px 0}}
+#rail .panel{box-sizing:border-box;width:calc(var(--strike) + 24px);flex:0 1 196px;min-height:0;padding:7px;display:flex;gap:7px}
+#rail .panel[hidden]{display:none}
+#rail .col{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:5px}
 .panel header{display:flex;justify-content:space-between;align-items:baseline;gap:18px;margin-bottom:10px}
-.panel header output{font-size:19px;color:var(--gold)}
 .row{display:flex;align-items:center;gap:10px}
-.col{display:grid;gap:8px;justify-items:center}
-.nudge{width:46px;height:46px;border-radius:8px;background:var(--lift2);box-shadow:inset 0 1px 0 rgba(255,255,255,.14);display:grid;place-items:center;touch-action:none;flex:none}
+.nudge{width:100%;max-width:58px;height:46px;border-radius:8px;background:var(--lift2);box-shadow:inset 0 1px 0 rgba(255,255,255,.14);display:grid;place-items:center;touch-action:none;flex:0 1 46px;min-height:30px}
 .nudge svg{width:24px;height:24px;stroke-width:3}
 .nudge:active{background:var(--gold);color:var(--on-gold)}
-#dial{width:min(176px,40vw);height:56px;border-radius:8px;background:var(--well);box-shadow:inset 0 2px 8px #000;touch-action:none;cursor:ew-resize}
+/* Fine aim: a dial to roll, with a nudge either way under it. */
+#rail #p-aim{display:grid;grid-template:28px minmax(30px,1fr) minmax(30px,46px)/1fr 1fr;gap:6px;align-items:center;flex-basis:164px}
+#rail #p-aim[hidden]{display:none}
+#dial{grid-column:1/-1;width:100%;height:100%;min-height:0;border-radius:8px;background:var(--well);box-shadow:inset 0 2px 8px #000;touch-action:none;cursor:ew-resize}
+#aim-read{font-size:18px;line-height:1;color:var(--gold);text-align:center}
+#drag-speed{min-height:28px;height:28px;font-size:15px;border-radius:6px}
+#p-aim .nudge{max-width:none;height:100%;min-height:0}
 .seg{display:flex;gap:3px;padding:3px;border-radius:8px;background:var(--well);box-shadow:inset 0 0 0 1px var(--line)}
 .seg button{flex:1 1 auto;min-height:40px;padding:4px 14px;border-radius:6px;color:var(--dim);font:700 18px/1.1 var(--cond);white-space:nowrap;transition:background .12s}
 .seg button[aria-checked=true]{background:#fff;color:var(--ink)}
-.panel .seg{margin-top:10px}
-#drag-speed button{padding:4px 9px;font-size:16px;min-height:36px}
 
-#tip-ball{position:relative;width:150px;height:150px;border-radius:50%;background:radial-gradient(circle at 36% 26%,#fff 0,#f4f1e8 36%,#d5d1c3 68%,#8d897c 100%);box-shadow:0 8px 20px rgba(0,0,0,.6);touch-action:none;cursor:crosshair;flex:none}
+#rail #p-spin{width:calc(var(--strike) + 66px);container-type:size;display:grid;grid-template:minmax(0,1fr) 16px 32px/minmax(0,1fr) 40px;gap:5px 7px;place-items:center;--ball:min(100cqw - 48px,100cqh - 58px)}
+#rail #p-spin[hidden]{display:none}
+#tip-ball{position:relative;width:var(--ball);height:var(--ball);border-radius:50%;background:radial-gradient(circle at 36% 26%,#fff 0,#f4f1e8 36%,#d5d1c3 68%,#8d897c 100%);box-shadow:0 4px 10px rgba(0,0,0,.6);touch-action:none;cursor:crosshair}
+#spin-read{grid-column:1/-1;font-size:15px;line-height:1;color:var(--gold);white-space:nowrap}
+#spin-reset{grid-column:1/-1;min-height:32px}
 #tip-ball i{position:absolute;left:50%;top:50%;border-radius:50%;transform:translate(-50%,-50%);pointer-events:none}
 .limit{width:53%;height:53%;border:1.5px dashed rgba(10,16,13,.5)}
 .cross{width:53%;height:53%;background:linear-gradient(rgba(10,16,13,.2) 0 0) 50%/1px 100% no-repeat,linear-gradient(rgba(10,16,13,.2) 0 0) 50%/100% 1px no-repeat}
-#tip{width:26px;height:26px;background:radial-gradient(circle at 40% 34%,#7dbcf0,var(--tip) 70%);border:2px solid #0f2f4d;box-shadow:0 3px 7px rgba(0,0,0,.5)}
-#tip-real{width:26px;height:26px;border:2.5px solid #d63a22;opacity:0}
-#elev{display:grid;justify-items:center;gap:7px;width:62px}
-#elev span{font:600 15px/1 var(--cond);color:var(--dim);white-space:nowrap}
-#elev-read{font-size:21px;line-height:1}
-#elev-in{position:relative;width:44px;height:96px;background:var(--well);box-shadow:inset 0 0 0 1px var(--line);border-radius:7px;overflow:hidden;touch-action:none;cursor:ns-resize}
+#tip{width:21px;height:21px;background:radial-gradient(circle at 40% 34%,#7dbcf0,var(--tip) 70%);border:2px solid #0f2f4d;box-shadow:0 3px 7px rgba(0,0,0,.5)}
+#tip-real{width:21px;height:21px;border:2.5px solid #d63a22;opacity:0}
+#elev-in{position:relative;width:40px;height:var(--ball);background:var(--well);box-shadow:inset 0 0 0 1px var(--line);border-radius:7px;overflow:hidden;touch-action:none;cursor:ns-resize}
+#elev-in :is(output,span){position:absolute;inset:6px 0 auto;text-align:center;font-size:17px;line-height:1;pointer-events:none;mix-blend-mode:difference}
+#elev-in span{inset:auto 0 7px;font:600 13px/1 var(--cond);color:var(--dim)}
 #elev-in i{position:absolute;inset:auto 0 0 0;height:0;background:linear-gradient(#fff,#b9c4bc);border-top:3px solid #fff}
-.plain{margin-top:12px;width:100%;min-height:40px;background:var(--lift2);box-shadow:inset 0 1px 0 rgba(255,255,255,.12);border-radius:8px;font:700 17px/1 var(--cond)}
+.plain{width:100%;min-height:34px;background:var(--lift2);box-shadow:inset 0 1px 0 rgba(255,255,255,.12);border-radius:8px;font:700 17px/1 var(--cond)}
 
-#meter{position:relative;width:66px;height:min(224px,52vh);background:var(--well);box-shadow:inset 0 0 0 1px var(--line);border-radius:8px;overflow:hidden;touch-action:none;cursor:ns-resize}
-#meter-fill{position:absolute;inset:auto 0 0 0;height:42%;background:linear-gradient(var(--foul),var(--gold) 42%,#4fae78) bottom/100% min(224px,52vh) no-repeat;border-top:4px solid #fff}
+#meter{position:relative;width:56px;height:100%;flex:none;container-type:size;background:var(--well);box-shadow:inset 0 0 0 1px var(--line);border-radius:8px;overflow:hidden;touch-action:none;cursor:ns-resize}
+#meter-fill{position:absolute;inset:auto 0 0 0;height:42%;background:linear-gradient(var(--foul),var(--gold) 42%,#4fae78) bottom/100% 100cqh no-repeat;border-top:4px solid #fff}
 #meter .ticks{position:absolute;inset:0;background:repeating-linear-gradient(0deg,transparent 0 calc(10% - 3px),var(--well) calc(10% - 3px) 10%)}
-#power-read{font-size:46px;font-weight:800;line-height:.9;min-width:1.7em;text-align:center}
-#p-power small{color:var(--dim);font-size:13px;margin-top:-4px}
+#power-read{font-size:34px;font-weight:800;line-height:.9;text-align:center}
+#p-power small{color:var(--dim);font-size:12px;line-height:1;margin-top:-2px;white-space:nowrap}
 
-#p-info{width:min(330px,calc(100vw - 110px));overflow-y:auto;touch-action:pan-y}
+/* What the frame stands at is read, not worked: it keeps to the far side. */
+#t-info{position:fixed;left:var(--l);top:var(--t);z-index:4;transition:opacity .25s}
+#p-info{position:fixed;left:var(--l);top:calc(var(--t) + 54px);z-index:5;width:min(290px,calc(100vw - 28px));max-height:calc(100% - var(--t) - var(--b) - 130px);padding:13px 15px 15px;overflow-y:auto;touch-action:pan-y}
+.waiting #t-info{opacity:0;pointer-events:none}
 #p-info dl{margin:0;display:grid;grid-template-columns:1fr auto;font-size:15px}
 #p-info :is(dt,dd){margin:0;padding:6px 0;border-top:1px solid var(--line)}
 #p-info dt{color:var(--dim)}#p-info dd{text-align:right;font-weight:500;padding-left:14px}
@@ -105,7 +128,7 @@ output{font-family:var(--cond);font-weight:700;font-variant-numeric:tabular-nums
 #strike .ticks{stroke:#080d0a;stroke-width:6;stroke-dasharray:1.6 9.71}
 #strike span{position:relative}
 
-#bar{position:fixed;right:var(--r);top:calc(var(--t) + 62px);bottom:calc(var(--b) + clamp(84px,26vh,108px) + 44px);width:46px;z-index:4;touch-action:none;cursor:ns-resize;border-radius:8px;overflow:hidden;background:rgba(6,10,8,.82);box-shadow:inset 0 0 0 1px var(--line),0 6px 18px rgba(0,0,0,.45);transition:opacity .25s}
+#bar{position:fixed;right:calc(var(--r) + var(--strike) + 26px);top:calc(var(--t) + 62px);bottom:calc(var(--b) + var(--strike) + 44px);width:46px;z-index:4;touch-action:none;cursor:ns-resize;border-radius:8px;overflow:hidden;background:rgba(6,10,8,.82);box-shadow:inset 0 0 0 1px var(--line),0 6px 18px rgba(0,0,0,.45);transition:opacity .25s}
 #bar i{position:absolute;inset:0;clip-path:inset(calc(100% - var(--p)) 0 0 0);background:repeating-linear-gradient(0deg,transparent 0 calc(10% - 2px),#080d0a calc(10% - 2px) 10%),linear-gradient(var(--foul),var(--gold) 42%,#4fae78)}
 #bar b{position:absolute;inset:auto 0 5px;text-align:center;font-size:20px;line-height:1;font-variant-numeric:tabular-nums;text-shadow:0 1px 3px #000,0 0 6px #000}
 #hud[data-meter=ring] #bar{display:none}
@@ -113,10 +136,8 @@ output{font-family:var(--cond);font-weight:700;font-variant-numeric:tabular-nums
 #badge{position:fixed;right:calc(var(--r) + 8px + var(--strike) + 22px);bottom:calc(var(--b) + 74px);width:58px;height:58px;border-radius:50%;z-index:4;background:linear-gradient(rgba(10,16,13,.28) 0 0) 50%/1px 56% no-repeat,linear-gradient(rgba(10,16,13,.28) 0 0) 50%/56% 1px no-repeat,radial-gradient(circle at 36% 26%,#fff 0,#f4f1e8 36%,#d5d1c3 68%,#8d897c 100%);box-shadow:0 0 0 4px rgba(6,10,8,.8),0 6px 16px 3px rgba(0,0,0,.45);transition:opacity .25s}
 #badge i{position:absolute;width:14px;height:14px;border-radius:50%;translate:-50% -50%;background:radial-gradient(circle at 40% 34%,#7dbcf0,var(--tip) 70%);border:1.5px solid #0f2f4d}
 .waiting :is(#bar,#badge){opacity:0;pointer-events:none}
-/* Overhead, the spin ball would sit on a corner pocket: put it above Strike. */
-@media (orientation:landscape){
-  #hud[data-view=top]:not([data-meter=bar],[data-meter=both]) #badge{right:calc(var(--r) + 8px + var(--strike)/2 - 29px);bottom:calc(var(--b) + var(--strike) + 34px)}
-}
+/* Overhead, the spin ball would sit on a corner pocket, and the bar on the cushion. */
+#hud[data-view=top] :is(#badge,#bar),#hud:has(#rail .panel:not([hidden])) :is(#badge,#bar){display:none}
 
 /* --------------------------------------------------------- scoreboard */
 /* Laid out like a television score bar: name, arrow, score, frames. */
@@ -286,22 +307,19 @@ aside canvas{width:100%;height:100%;display:block}
 /* ------------------------------------------- upright phones, small sides */
 @media (orientation:portrait){
   :root{--tool:58px;--gap:8px}
-  #stack{top:auto;bottom:calc(var(--b) + 66px);transform:none}
-  .waiting #stack{transform:translateX(-30px)}
-  .panel{top:auto;bottom:calc(var(--b) + 66px);transform:none;max-height:70%}
+  :root{--strike:96px}
+  #rail{bottom:calc(var(--b) + 194px)}
+  #rail .panel{flex-basis:214px}
   .tool svg,.tool.small svg{width:29px;height:29px}#mini-power-n{font-size:28px}.tool span{font-size:14px}
   #board{width:calc(100vw - 16px);font-size:15px}
   .solo{width:min(300px,calc(100vw - 16px))!important}
   .side,.side.right{gap:5px;padding:0 3px}.frames{min-width:0;padding:0 7px;gap:6px}.pts{min-width:42px;font-size:18px}
-  #strike{bottom:calc(var(--b) + 76px);width:96px;transition:bottom .2s,opacity .25s,transform .12s}
-  #hud:has(#p-aim:not([hidden])) #strike{bottom:calc(var(--b) + 262px)}
-  #hud:has(#p-spin:not([hidden])) #strike,#hud:has(#p-info:not([hidden])) #strike{bottom:calc(var(--b) + 352px)}
+  #strike{bottom:calc(var(--b) + 76px)}
   #nominate,#drill{top:calc(var(--t) + 58px)}
   #call{flex-direction:column;top:max(120px,17%);width:min(420px,calc(100vw - 28px));text-align:center}
   #call b{border-radius:5px 5px 0 0;font-size:30px;white-space:normal}#call span{border-radius:0 0 5px 5px;padding:9px 16px}
   #sheet{bottom:calc(var(--b) + 66px)}#sheet .acts{width:100%}#sheet .acts button{flex:1 1 auto}
   #note{bottom:calc(var(--b) + 346px)}
-  #dial{width:calc(100vw - 236px)}
   h1{font-size:33px}.top{flex-wrap:wrap}.screen .top h1{flex:1 0 100%}.screen .top button{flex:1}
   .tiles{grid-auto-flow:row;grid-auto-rows:minmax(84px,1fr)}
   .tile b{font-size:29px}
@@ -314,13 +332,13 @@ aside canvas{width:100%;height:100%;display:block}
   .pages{padding-right:0}
   .has-side{grid-template-columns:minmax(0,1fr)}.has-side aside{order:0;height:min(210px,26vh);z-index:2}
   .opt:has(.slide,.seg:not(.swatch)){grid-template-columns:minmax(0,1fr)}.slide input{flex:1;width:auto}
-  #bar{top:auto;height:190px;bottom:calc(var(--b) + 202px)}
-  #badge{right:calc(var(--r) + 27px);bottom:calc(var(--b) + 206px)}
-  #hud:is([data-meter=bar],[data-meter=both]) #badge{right:calc(var(--r) + 60px)}
-  #hud:has(.panel:not([hidden])) :is(#bar,#badge){display:none}
+  #bar{top:auto;right:calc(var(--r) + var(--strike) + 16px);height:190px;bottom:calc(var(--b) + 202px)}
+  #badge{right:calc(var(--r) + var(--strike) + 26px);bottom:calc(var(--b) + 92px)}
 }
 @media (max-height:350px) and (orientation:landscape){
-  .panel{padding:9px 12px 11px}.panel header{margin-bottom:6px}#tip-ball{width:128px;height:128px}#elev-in{height:72px}.plain{margin-top:8px;min-height:36px}
+  #rail{top:calc(var(--t) + 50px);bottom:calc(var(--b) + var(--strike) + 24px);gap:4px}
+  #hud:has(#rail .panel:not([hidden])) #corner{display:none}#rail:has(.panel:not([hidden])){top:var(--t)}#rail .panel{padding:5px;gap:5px}#rail:has(.panel:not([hidden])) #stack{grid-auto-rows:28px}
+  #rail .col{gap:3px}.nudge{min-height:26px}#p-power small{display:none}#power-read{font-size:24px}#rail #p-aim{flex-basis:150px}
   #board{--bar:29px}.strip{height:19px}
   .setup{min-height:0;gap:10px 12px}.setup .go{min-height:46px;font-size:23px}.seg button{min-height:36px;padding:4px 11px;font-size:17px}.pair input{min-height:42px}
   .tile span{font-size:14px;padding-bottom:9px}.tile :is(b,span){padding-left:11px;padding-right:8px}
@@ -335,7 +353,7 @@ aside canvas{width:100%;height:100%;display:block}
   .has-side .opt .seg button{padding:4px 7px;font-size:16px}.has-side .opt .seg.swatch{padding:4px;gap:7px;justify-content:flex-start}.has-side .swatch button{width:40px;height:40px;min-height:40px}
   .split{grid-template-columns:minmax(0,262px) minmax(0,1fr);gap:18px}.side-menu button{padding:4px 11px}
   .split .vs{gap:8px}.split .vs b{font-size:34px}.split .vs span{font-size:18px}.split .fact{grid-template-columns:2em minmax(0,1fr) 2em;column-gap:4px}.split .fact span{font-size:14px}
-  #board{left:calc(var(--l) + 51px);right:calc(var(--r) + var(--strike) + 28px);width:auto;margin:0 auto;transform:none;font-size:15px}
+  #board{left:var(--l);right:calc(var(--r) + var(--strike) + 28px);width:auto;margin:0 auto;transform:none;font-size:15px}
   .side,.side.right{gap:5px;padding:0 3px}.frames{min-width:0;padding:0 7px;gap:6px}.pts{min-width:42px;font-size:17px}
 }
 @media (max-width:600px){#board{font-size:14px}.who{font-size:13px}.side,.side.right{gap:4px}.on{width:16px;height:16px}.turn{border-width:5px;border-right-width:9px}.right .turn{border-left-width:9px}.frames{min-width:0;padding:0 5px;gap:4px}.pts{min-width:36px;padding:0 4px}}

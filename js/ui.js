@@ -1,5 +1,5 @@
 /**
- * ui.js: scoreboard, left-hand controls, menus and messages. Reads from the
+ * ui.js: scoreboard, thumb controls, menus and messages. Reads from the
  * game and calls its methods; holds no rules or physics of its own.
  */
 import { COLOURS, hexOf, isRed, nameOf, strokeSpeed, valueOf } from "./config.js";
@@ -93,7 +93,7 @@ export class UI {
     saveSettings(this.settings);
   }
 
-  /* ------------------------------------------------------ left stack */
+  /* -------------------------------------------------------- the rail */
 
   /**
    * Each button toggles its panel when tapped. Pressing and sliding adjusts
@@ -137,6 +137,8 @@ export class UI {
     }
     if (this.open === "info") this.info();
     if (this.open === "aim") this.drawDial();
+    // Overhead, the table moves over so that nothing covers it.
+    if (this.view.rig.view === "top") this.layoutMargins();
   }
   closePanels() {
     this.toggle(null, false);
@@ -151,14 +153,24 @@ export class UI {
   }
 
   _panels() {
-    dragOn($("dial"), { move: (e, dx) => this.fineTurn(dx * 0.012) });
+    dragOn($("dial"), { move: (e, dx, dy) => this.fineTurn(dx * 0.012) });
     $("dial").addEventListener("keydown", (e) => {
-      if (e.key === "ArrowLeft") this.fineTurn(-0.02);
-      if (e.key === "ArrowRight") this.fineTurn(0.02);
+      const d = { ArrowLeft: -0.02, ArrowDown: -0.02, ArrowRight: 0.02, ArrowUp: 0.02 }[e.key];
+      if (!d) return;
+      e.stopPropagation();
+      this.fineTurn(d);
     });
     hold($("aim-l"), () => this.fineTurn(-0.02));
     hold($("aim-r"), () => this.fineTurn(0.02));
-    choice($("drag-speed"), () => this.dragSpeed, (v) => (this.dragSpeed = Number(v)));
+    const speeds = [[1, "Normal"], [0.2, "Slow"], [0.05, "Slowest"]];
+    const paint = () => ($("drag-speed").textContent = speeds.find(([v]) => v === this.dragSpeed)[1]);
+    $("drag-speed").onclick = () => {
+      const i = speeds.findIndex(([v]) => v === this.dragSpeed);
+      this.dragSpeed = speeds[(i + 1) % speeds.length][0];
+      paint();
+      this.note({ 1: "Dragging the table aims at normal speed", 0.2: "Dragging the table aims slowly", 0.05: "Dragging the table aims at its slowest" }[this.dragSpeed]);
+    };
+    paint();
 
     const ball = $("tip-ball");
     const place = (e) => {
@@ -166,7 +178,14 @@ export class UI {
       const k = 2 / r.width;
       this.game.setTip((e.clientX - r.left - r.width / 2) * k, -(e.clientY - r.top - r.height / 2) * k);
     };
-    dragOn(ball, { start: place, move: place });
+    // It goes to the thumb, then moves at half its pace: finer, and in sight.
+    dragOn(ball, {
+      start: place,
+      move: (e, dx, dy) => {
+        const k = 1 / ball.clientWidth;
+        this.game.setTip(this.game.aim.side + dx * k, this.game.aim.height - dy * k);
+      },
+    });
     ball.addEventListener("keydown", (e) => {
       const d = { ArrowLeft: [-0.04, 0], ArrowRight: [0.04, 0], ArrowUp: [0, 0.04], ArrowDown: [0, -0.04] }[e.key];
       if (!d) return;
@@ -258,7 +277,7 @@ export class UI {
     $("meter-fill").style.height = `${aim.power * 100}%`;
     $("meter").setAttribute("aria-valuenow", pct);
     $("power-read").textContent = pct;
-    $("power-speed").textContent = `${strokeSpeed(aim.power, cue.height).toFixed(1)} m/s cue`;
+    $("power-speed").textContent = `${strokeSpeed(aim.power, cue.height).toFixed(1)} m/s`;
     $("strike-arc").style.strokeDashoffset = 283 * (1 - aim.power);
     const { meter, spinBadge } = this.settings;
     $("hud").dataset.meter = meter;
@@ -374,13 +393,15 @@ export class UI {
     // What the phone keeps clear for its camera and home bar, on top of the
     // least the controls stand in from each edge.
     const more = (id, side, least) => Math.max(0, (parseFloat(getComputedStyle($(id))[side]) || 0) - least);
-    const left = more("stack", "left", 14);
+    const left = more("t-info", "left", 14);
     const right = more("corner", "right", 14);
     const top = more("corner", "top", 12);
     const bottom = more("board", "bottom", 10);
+    // The column of controls, or the wider one that is open in its place.
+    const rail = this.open && this.open !== "info" ? Math.max(0, innerWidth - $("p-" + this.open).getBoundingClientRect().left + 8) : 0;
     this.view.rig.margins = tall
-      ? { left: 74 + left, right: 8 + right, top: (this.game.practice ? 112 : 64) + top, bottom: Math.max(162, bar + 112) + bottom }
-      : { left: 86 + left, right: 122 + right, top: drill + top, bottom: Math.max(58, bar) + bottom };
+      ? { left: 10 + left, right: Math.max(rail, 78 + right), top: (this.game.practice ? 112 : 64) + top, bottom: Math.max(162, bar + 112) + bottom }
+      : { left: 66 + left, right: Math.max(rail, 142 + right), top: drill + top, bottom: Math.max(58, bar) + bottom };
     this.view.dirty = true;
   }
 
