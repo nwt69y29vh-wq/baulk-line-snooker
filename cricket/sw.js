@@ -55,7 +55,6 @@ const FILES = [
   "img/flags/rsa.svg",
   "img/flags/sco.svg",
   "img/flags/sri.svg",
-  "img/flags/uae.svg",
   "img/flags/usa.svg",
   "img/flags/win.svg",
   "img/flags/zim.svg",
