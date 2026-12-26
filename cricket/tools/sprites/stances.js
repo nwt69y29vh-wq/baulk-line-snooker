@@ -50,12 +50,23 @@ export const MEET = {
       poleL: [0.6, 0.1, 0.8], poleR: [0.5, -0.9, -0.3],
     });
   },
+  /** Laid back, letting it come: weight on the back foot, eyes over the bat. */
+  late(c) {
+    const x = clamp(c[0] + 0.66, -0.25, 0.4);
+    return pose({
+      hips: [x + 0.08, 0.86, -0.26], hip: d3(-84, 16), back: d3(-74, 34, -4), look: d3(-52, 26),
+      footR: [x - 0.0, 0, -0.52], toeR: [-98 * RAD, 0], kneeR: -90 * RAD, footL: [0.3, 0, 0.06], toeL: [-66 * RAD, 0.2], kneeL: -58 * RAD,
+      poleL: [0.3, 0.1, 1], poleR: [0.4, -0.9, -0.5],
+    });
+  },
   punch(c) {
     const x = clamp(c[0] + 0.3, -0.25, 0.5);
+    // up on the toes for the one that climbs
+    const tall = clamp((c[1] - 0.76) / 0.26);
     return pose({
-      hips: [x + 0.06, 0.94, -0.42], hip: d3(-68, 4), back: d3(-66, 16, -4), look: d3(-14, 18),
-      footR: [x + 0.02, 0, -0.6], toeR: [-88 * RAD, 0], kneeR: -75 * RAD, footL: [x + 0.06, 0, -0.2], toeL: [-60 * RAD, 0.3], kneeL: -45 * RAD,
-      poleL: [0.35, 0.5, 0.9], poleR: [0.6, -0.9, -0.4],
+      hips: [x + 0.06, 0.915 + 0.055 * tall, -0.42], hip: d3(-68, 4), back: d3(-66, 16, -4), look: d3(-14, 18),
+      footR: [x + 0.02, 0, -0.6], toeR: [-88 * RAD, 0.3 * tall], kneeR: -75 * RAD, footL: [x + 0.06, 0, -0.2], toeL: [-60 * RAD, 0.3], kneeL: -45 * RAD,
+      poleL: [0.4, 0.15, 0.95], poleR: [0.6, -0.9, -0.4],
     });
   },
   cut(c) {
@@ -104,6 +115,7 @@ export const END = {
   slog: (m) => ({ ...m, hips: add(m.hips, [0.05, 0.05, 0.04]), hip: d3(14, 2), back: d3(38, -2, -8), look: d3(12, -8), toeR: [-20 * RAD, 0.95], kneeR: 0, poleL: [0.6, -0.8, -0.3], poleR: [-0.3, -0.4, 0.8] }),
   punch: (m) => ({ ...m, hips: add(m.hips, [0, 0.02, 0.07]), hip: d3(-56, 3), back: d3(-46, 9, -4), look: d3(-8, 6), toeL: [m.toeL[0], 0.1], poleL: [0.8, -0.1, 0.5], poleR: [-0.1, -1, 0.3] }),
   cut: (m) => ({ ...m, hips: add(m.hips, [0.02, 0.03, 0.02]), hip: d3(-76, 8), back: d3(-58, 18, -2), look: d3(-74, 6), poleL: [0.6, -0.6, 0.6], poleR: [-0.3, -0.8, 0.2] }),
+  late: (m) => ({ ...m, hips: add(m.hips, [0.01, 0.03, 0.02]), hip: d3(-78, 10), back: d3(-68, 24, -2), look: d3(-78, 14), poleL: [0.4, -0.2, 0.9], poleR: [0.2, -0.9, -0.3] }),
   pull: (m) => ({ ...m, hips: add(m.hips, [0.05, 0.02, 0.05]), hip: d3(22, 2), back: d3(48, 2, -5), look: d3(44, -4), toeR: [-6 * RAD, 0.7], kneeR: 6 * RAD, toeL: [22 * RAD, 0], poleL: [0.7, -0.7, -0.2], poleR: [-0.2, -0.5, 0.9] }),
   sweep: (m) => ({ ...m, hips: add(m.hips, [0.02, 0.03, 0.02]), hip: d3(-10, 16), back: d3(18, 24, -4), look: d3(40, 8), poleL: [0.8, -0.5, 0], poleR: [-0.2, -0.6, 0.8] }),
   reverse: (m) => ({ ...m, back: d3(-88, 34, 6), look: d3(-74, 14) }),

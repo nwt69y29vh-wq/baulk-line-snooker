@@ -40,7 +40,13 @@ export function surprise(luck) {
   };
 }
 
-const innings = (team, name) => ({ team, name, runs: 0, wickets: 0, legal: 0, balls: [], fours: 0, sixes: 0, extras: 0, best: 0, over: false, bat: { runs: 0, balls: 0 } });
+const innings = (team, name) => ({ team, name, runs: 0, wickets: 0, legal: 0, balls: [], fours: 0, sixes: 0, extras: 0, best: 0, over: false,
+  // the two at the wicket, which of them has the strike, and who comes next
+  pair: [{ who: 0, runs: 0, balls: 0 }, { who: 1, runs: 0, balls: 0 }], on: 0, next: 2,
+  get bat() {
+    return this.pair[this.on];
+  },
+});
 
 export class Match {
   /**
@@ -127,9 +133,12 @@ export class Match {
     if (b.out) {
       i.wickets++;
       i.best = Math.max(i.best, i.bat.runs);
-      if (this.mode !== "practice") i.bat = { runs: 0, balls: 0 };
+      if (this.mode !== "practice") i.pair[i.on] = { who: i.next++ % 11, runs: 0, balls: 0 };
     }
     r.over = !b.extra && i.legal % 6 === 0;
+    // They change ends when they cross, and stay put when the bowling changes.
+    if (this.mode !== "practice" && !b.out && !b.extra && !b.boundary && b.runs % 2) i.on = 1 - i.on;
+    if (this.mode !== "practice" && r.over) i.on = 1 - i.on;
     if (this.mode === "practice") return r;
     const won = this.target !== null && i.runs >= this.target;
     if (i.wickets >= this.wickets || (this.overs && i.legal >= this.overs * 6) || won) {

@@ -108,7 +108,7 @@ export function plan(s, luck) {
   const k = KINDS[kind];
   let kmh = mix(...bowler.kmh, clamp(0.5 + luck.bell() * 0.28)) * (k.slow || 1) * level.pace;
   if (length === "bouncer") kmh *= 1.01;
-  return { length, line, kind, kmh, bowler, left };
+  return { length, line, kind, kmh, bowler, left, old: s.old || 0 };
 }
 
 /** Release the planned ball: solve for the aim, then add human error. */
@@ -116,13 +116,20 @@ export function release(p, env, level, luck) {
   const { bowler, left } = p;
   const k = KINDS[p.kind];
   const m = left ? -1 : 1; // a left-hander's off side is the other way
-  // Over the wicket or round it, whichever brings him in from outside off.
-  const from = [m * (!!bowler.left === left ? 0.36 : 0.86), bowler.h, -PITCH.half + PITCH.popping + (bowler.spin ? 0.02 : -0.02)];
+  // Over the wicket, with the bowling arm nearest the stumps, as they nearly all
+  // do; finger spinners go round it to a batter of the other hand.
+  const arm = bowler.left ? -1 : 1;
+  const round = bowler.spin && bowler.stock[0] !== "legbreak" && !!bowler.left !== left;
+  const from = [round ? -arm * 0.86 : arm * 0.4, bowler.h, -PITCH.half + PITCH.popping + (bowler.spin ? 0.02 : -0.02)];
   const move = level.move;
   // Spin about x: positive is top spin for a ball going toward +z. Side turn is
   // spin about the line of flight; seen from the bowler a leg-break turns to +x.
-  const w = [k.spin[0], 0.12 * k.spin[1] * m, -k.spin[1] * m * (0.85 + 0.15 * move)];
-  const swing = (k.swing || 0) * m * move * (0.8 + 0.35 * luck());
+  // The axis leans, so in the air it drifts against the turn: an off-break goes
+  // away from a right-hander before it comes in.
+  const w = [k.spin[0], -(bowler.spin ? 0.42 : 0.15) * k.spin[1] * m, -k.spin[1] * m * (0.85 + 0.15 * move)];
+  // A new ball swings most.
+  const worn = p.kind === "reverse";
+  const swing = (k.swing || 0) * m * move * (0.8 + 0.35 * luck()) * (worn ? 1 : 1.12 - 0.022 * Math.min(18, p.old || 0));
   const seam = k.wild ? 1e-6 + luck.bell() * 0.7 * move : (k.seam || 0) * m * move * (luck() < 0.7 ? 1 : -0.6);
   const speed = p.kmh * KMH;
   const err = level.aim;
@@ -136,7 +143,7 @@ export function release(p, env, level, luck) {
   let [vx, vy] = [(line - from[0]) / 0.6, -2];
   const start = () => {
     const vz = Math.sqrt(Math.max(1, speed * speed - vx * vx - vy * vy));
-    return { p: from.slice(), v: [vx, vy, vz], w: w.slice(), swing, seam: 0 };
+    return { p: from.slice(), v: [vx, vy, vz], w: w.slice(), swing, worn, seam: 0 };
   };
   const full = p.length === "toss";
   let shown = line;

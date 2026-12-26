@@ -364,6 +364,10 @@ export class UI {
     const c = $("chase");
     c.hidden = m.target === null;
     if (m.target !== null) c.textContent = m.need ? `Need ${m.need}${m.overs ? ` from ${m.left}` : ""}` : "Target reached";
+    // the two batters, the one facing first
+    const [a, b] = [i.pair[i.on], i.pair[1 - i.on]];
+    $("pair").innerHTML = m.mode === "practice" ? "" : `<b>${a.runs}* <small>(${a.balls})</small></b><span>${b.runs} <small>(${b.balls})</small></span>`;
+    $("pair").hidden = m.mode === "practice";
     // this over, or the one just finished
     const all = i.balls;
     const over = Math.max(0, i.legal && !m.inOver ? m.over - 1 : m.over);
@@ -386,7 +390,7 @@ export class UI {
   live(on) {
     $("map").style.opacity = on ? 1 : 0;
     $("tools").hidden = !on;
-    $("strip").style.opacity = on ? 1 : 0;
+    $("strip").style.opacity = $("info").style.opacity = on ? 1 : 0;
     $("tv").hidden = on;
     if (on) for (const id of ["third", "lbw", "tag"]) $(id).hidden = true;
   }

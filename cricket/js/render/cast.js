@@ -13,7 +13,7 @@ import { TEAMS } from "../game/teams.js";
 import { ballAt } from "../game/umpire.js";
 import { clamp, cross, mix, ramp, smooth, unit } from "../core/vec.js";
 import { Figure, NOTES, palette } from "./sprites.js";
-import { glow, leather, patch } from "./textures.js";
+import { leather, patch } from "./textures.js";
 
 const PACE = { fast: 6.6, leftfast: 6.4, medium: 5.8, slow: 5.0, offspin: 2.3, legspin: 2.6, leftarm: 2.3 };
 /** Ground covered in one turn of the drawn run, and of the drawn walk. */
@@ -21,6 +21,12 @@ const STRIDE = 2.79;
 const STROLL = 1.51;
 /** Seconds before release at which the run-up turns into the leap. */
 const LEAP = 0.62;
+/** Least width of the ball on the screen, points; a true ball is 9 in play. */
+const DOT = 2.6;
+/** When a stroke drawn for a low or high ball gives way to the common one. */
+const HAND = 0.15;
+/** How long the shutter is open: a quick ball draws out by this much. */
+const SHUTTER = 1 / 90;
 const face = (dx, dz) => Math.atan2(dx, dz);
 const near = (a, b) => b + Math.atan2(Math.sin(a - b), Math.cos(a - b));
 
@@ -47,11 +53,12 @@ export class Cast {
     const l = leather(ballKind);
     this.texts.push(l.map, l.bump);
     this.ball = new THREE.Mesh(new THREE.SphereGeometry(BALL.r, 28, 20), new THREE.MeshStandardMaterial({ map: l.map, bumpMap: l.bump, bumpScale: 1.2, roughness: ballKind === "red" ? 0.32 : 0.4, emissive: ballKind === "white" ? "#fff" : ballKind === "pink" ? "#ff2f7d" : "#7a0c10", emissiveIntensity: look.night ? 0.12 : 0.05 }));
+    this.glow = this.ball.material.emissiveIntensity;
     this.ball.castShadow = true;
     this.group.add(this.ball);
     this.turned = new THREE.Quaternion();
     this.lastT = 0;
-    // a faint tail, as a long lens smears a quick ball
+    // the smear of a quick ball while the shutter is open
     const tg = new THREE.BufferGeometry();
     this.tailN = 14;
     tg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(this.tailN * 6), 3));
@@ -59,17 +66,28 @@ export class Cast {
     const ti = [];
     for (let i = 0; i < this.tailN - 1; i++) ti.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
     tg.setIndex(ti);
-    this.tail = new THREE.Mesh(tg, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uC: { value: new THREE.Color({ red: "#ff8f7e", white: "#ffffff", pink: "#ff9cc4" }[ballKind]) }, uK: { value: 0.3 } }, vertexShader: "attribute float fade; varying float vF; void main() { vF = fade; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.); }", fragmentShader: "varying float vF; uniform vec3 uC; uniform float uK; void main() { gl_FragColor = vec4(uC, vF * vF * uK); }" }));
+    this.tail = new THREE.Mesh(tg, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uC: { value: new THREE.Color({ red: "#8e2320", white: "#eeeae0", pink: "#e0487f" }[ballKind]) }, uK: { value: 0.62 } }, vertexShader: "attribute float fade; varying float vF; void main() { vF = fade; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.); }", fragmentShader: "varying float vF; uniform vec3 uC; uniform float uK; void main() { gl_FragColor = vec4(uC, vF * vF * uK); }" }));
     this.tail.frustumCulled = false;
+    // The flight of a ball in the air, drawn on by the broadcaster.
+    this.lineN = 40;
+    const lg = new THREE.BufferGeometry();
+    lg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(this.lineN * 6), 3));
+    lg.setAttribute("fade", new THREE.BufferAttribute(new Float32Array(this.lineN * 2).map((_, i) => 1 - Math.floor(i / 2) / (this.lineN - 1)), 1));
+    const li = [];
+    for (let i = 0; i < this.lineN - 1; i++) li.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+    lg.setIndex(li);
+    this.line = new THREE.Mesh(lg, this.tail.material.clone());
+    this.line.material.uniforms.uC.value = new THREE.Color("#ffd23d");
+    this.line.material.uniforms.uK.value = 0.85;
+    this.line.frustumCulled = false;
+    this.line.renderOrder = 6;
+    this.group.add(this.line);
+    // ...and where it came down
+    this.spot = new THREE.Mesh(new THREE.RingGeometry(0.86, 1, 48), new THREE.MeshBasicMaterial({ color: "#ffd23d", transparent: true, depthWrite: false, depthTest: false, toneMapped: false, fog: false }));
+    this.spot.renderOrder = 7;
+    this.group.add(this.spot);
     this.tail.renderOrder = 6;
     this.group.add(this.tail);
-    // a bloom round the ball, for finding it against a crowd
-    const halo = glow();
-    this.texts.push(halo);
-    this.halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: halo, transparent: true, depthWrite: false, opacity: 0.55, fog: false, color: "#fff" }));
-    this.halo.visible = false;
-    this.halo.renderOrder = 6;
-    this.group.add(this.halo);
 
     /* soft shade under everybody's feet, and under the ball */
     const soft = patch();
@@ -83,6 +101,17 @@ export class Cast {
   }
   setHand(side) {
     this.side = side;
+  }
+  /** Who is at the wicket: the same two until one is out. */
+  setPair(on, off) {
+    const key = `${on}/${off}`;
+    if (key === this.pairKey) return;
+    this.pairKey = key;
+    const colours = (i) => palette(TEAMS[this.batting], this.kit, this.squads[this.batting][i % 11], "batter");
+    const c = colours(on);
+    this.striker.colours(c);
+    this.echo.colours(c);
+    this.partner.colours(colours(off));
   }
 
   /* ----------------------------------------------------- before the ball */
@@ -124,8 +153,8 @@ export class Cast {
   /** Fetch what everybody will need, whatever the shot. */
   core() {
     const l = this.library;
-    l.pins = new Set(["b_tap", this.act_, this.gait, "k_squat", "f_run0", "r_run0"].map((n) => NOTES[n].sheet));
-    return this.library.need("b_tap", "b_front", this.act_, this.gait, "k_squat", "f_run0", "r_run0", "m_ready");
+    l.pins = new Set(["b_tap", this.act_, this.gait, "k_squat", "f_run0", "r_run0", "n_wait"].map((n) => NOTES[n].sheet));
+    return this.library.need("b_tap", "b_front", this.act_, this.gait, "k_squat", "f_run0", "r_run0", "m_ready", "m_crouch", "n_wait");
   }
   /** Fetch the strokes this ball could be met with. */
   ready(strokes) {
@@ -138,7 +167,25 @@ export class Cast {
     if (play.boundary || play.extra) l.push("u_stand");
     if (play.field?.caught) l.push("m_catch", "m_low", "m_dive");
     if (play.dropped) l.push("m_rue");
+    if (this.sideOn(play)) l.push(this.sideOn(play));
+    const d = play.stroke?.drawing;
+    if (d) this.library.sharpen(`s_${d}`, `s_${STROKES[d].then || d}`);
     return this.library.need(...l);
+  }
+  /** The drawing of a stroke from square of the wicket, if there is one. */
+  sideOn(play) {
+    const d = play?.stroke?.drawing;
+    if (!d) return null;
+    const n = `q_${{ cutLow: "cut", pullLow: "pull", punchHi: "punch" }[d] || STROKES[d].then || d}`;
+    return NOTES[n] ? n : null;
+  }
+  /** The shine goes off the ball as the overs go by. */
+  age(overs) {
+    const k = Math.min(1, overs / 15);
+    const m = this.ball.material;
+    m.roughness = mix(0.3, 0.72, k);
+    m.bumpScale = 1.2 + k;
+    m.color.setScalar(1 - 0.22 * k);
   }
   /** A new ball: nobody has moved yet. */
   begin(delivery) {
@@ -146,6 +193,9 @@ export class Cast {
     const r = delivery.release;
     const m = this.b.left ? -1 : 1;
     this.origin = [r[0] - m * this.hand0[0], r[2] - this.hand0[2]];
+    // Which side of the stumps he comes from: the umpire and the other batter
+    // give him room on it.
+    this.from = Math.sign(this.origin[0]) || 1;
     this.bowler.scale = r[1] / this.hand0[1];
     // When and where a batter would expect to meet it, going forward or back.
     const k = delivery.track;
@@ -194,15 +244,32 @@ export class Cast {
     const tc = back ? g.back : g.front;
     const press = back ? "b_back" : "b_front";
     // Across to the line of the ball, with the stride.
-    const line = clamp(g.x(back ? 0.05 : 0.75) + 0.16, -0.42, 0.42) * 0.8;
-    const pre = (s) => line * smooth((s - (tc - 0.4)) / 0.28);
+    const line = clamp(g.x(back ? 0.05 : 0.75) + (back ? 0.2 : 0.17), -0.46, 0.46);
+    // ...made while the feet are off the ground
+    const pre = (s) => line * smooth((s - (tc - 0.42)) / 0.22);
     if (stroke) {
       const { t0, hit } = stroke.swing;
       const own = STROKES[stroke.drawing].c;
       const to = clamp(stroke.c[0] - own[0], -0.55, 0.55);
-      const x = mix(pre(t0), to, smooth((t - t0) / Math.max(0.08, hit - t0)));
+      // What is left to make up he mostly leans for: planted feet stay put.
+      const from = pre(t0);
+      const more = to - from;
+      const lean = clamp(more, -0.17, 0.17);
+      const go = smooth((t - t0) / Math.max(0.08, (hit - t0) * 0.92));
+      // The lean carries the hands but not the feet; at the height of the ball
+      // on the drawing it is worth this much of itself.
+      const h = clamp((own[1] * 0.991 - own[2] * 0.132 - 0.05) / 0.9);
+      const share = h * h * (3 - 2 * h);
+      const x = from + (more - lean * share) * go;
+      // and the same up and down, for the height of the ball
+      const high = (stroke.c[1] - own[1]) * 0.991 - (stroke.c[2] - own[2]) * 0.132;
+      const rise = clamp(high, -0.11, 0.11) * smooth(h / 0.4);
+      const after = 1 - smooth((t - hit - 0.1) / 0.35);
       const s = t < hit ? (-0.13 * (hit - t)) / Math.max(0.02, hit - t0) : t - hit;
-      return { name: `s_${stroke.drawing}`, s, x, from: t0, before: { name: press, s: clamp(t0 - tc, -0.42, -0.13) } };
+      // drawn for a low or a high ball: the end of it is the common one
+      const then = STROKES[stroke.drawing].then;
+      const last = then && s > HAND ? then : stroke.drawing;
+      return { name: `s_${last}`, s, x, lean: lean * go * (1 - 0.6 * smooth((t - hit - 0.25) / 0.5)), rise: rise * go * after, from: last === then ? hit + HAND : t0, before: last === then ? { name: `s_${stroke.drawing}`, s } : { name: press, s: clamp(t0 - tc, -0.42, -0.13) } };
     }
     if (leave !== null && t > leave) return { name: "b_leave", s: Math.min(t - leave - 0.13, 0.6), x: pre(leave) * (1 - 0.4 * smooth((t - leave) / 0.4)), from: leave, before: { name: press, s: clamp(leave - tc, -0.42, -0.13) } };
     if (t > tc - 0.42) return { name: press, s: Math.min(t - tc, -0.13), x: pre(t), from: tc - 0.42, before: { name: "b_ready", s: tc - 0.42 } };
@@ -230,55 +297,72 @@ export class Cast {
     e.hide();
     const ran = play?.field?.ran || 0;
     const start = play ? play.t + 0.5 : Infinity;
-    const front = camera.position.z < CREASE - 4 && Math.abs(camera.position.x) < 30;
-    if (ran && t > start && !(front && camera.fov < 2.4)) {
+    const c = camera.position;
+    const front = c.z < CREASE - 4 && Math.abs(c.x) < 30;
+    const square = !front && q.square && this.sideOn(play);
+    const put = (g, name, s, x, { fade = 1, lean = 0, rise = 0 } = {}) => {
+      g.at = [-this.side * x, 0, CREASE];
+      g.scale = 1;
+      g.u.uNear.value = 0.35;
+      return g.show(name, s, { flip: this.side, fade, lean: -this.side * lean, rise });
+    };
+    if (square) {
+      // from square of the wicket, for a replay
+      const w = this.striking({ ...q, stroke, again: true });
+      const { t0, hit } = stroke.swing;
+      const s = t < t0 ? -0.13 - (t0 - t) : w.s;
+      f.at = [-this.side * w.x, 0, CREASE - (stroke.c[2] - NOTES[square].c[2])];
+      f.scale = 1;
+      f.u.uNear.value = 0.35;
+      f.show(square, Math.min(s, hit + 2), { flip: this.side });
+    } else if (ran && t > start) {
       const w = this.striking({ ...q, stroke });
       this.along(f, t - play.t, ran, CREASE, -CREASE, this.side * 1.2, -this.side * w.x, 0.5);
       // out of the end of the stroke and into the first stride
       const since = t - start;
-      if (front && stroke && since < 0.14) {
-        e.at = [-this.side * w.x, 0, CREASE];
-        e.scale = 1;
-        e.u.uNear.value = 0.35;
-        e.show(w.name, w.s, { flip: this.side, fade: 1 - smooth(since / 0.14) });
-      }
-    }
-    else if (!front) {
+      if (front && stroke && since < 0.14) put(e, w.name, w.s, w.x, { fade: 1 - smooth(since / 0.14), lean: w.lean, rise: w.rise });
+    } else if (!front) {
       // seen from elsewhere: the small figure, from the right side
-      f.at = [-this.side * 0.3, 0, CREASE];
+      f.at = [stroke ? -this.side * this.striking({ ...q, stroke }).x : 0, 0, CREASE];
       f.yaw = Math.PI;
       f.scale = 1;
       this.small(f, "r_wait");
     } else {
       const w = this.striking({ ...q, stroke });
-      const flip = this.side;
-      const put = (g, name, s, x, fade = 1) => {
-        g.at = [-this.side * x, 0, CREASE];
-        g.scale = 1;
-        g.u.uNear.value = 0.35;
-        return g.show(name, s, { flip, fade });
-      };
       const out = play?.out && t > play.out.t + 0.75 ? t - play.out.t - 0.75 : -1;
       const joy = q.cheer > 0;
       if (joy) put(f, "b_salute", t, 0);
       else if (out >= 0 && NOTES.b_out) {
         put(f, "b_out", out, w.x);
-        if (out < 0.16) put(e, w.name, w.s, w.x, 1 - out / 0.16);
+        if (out < 0.16) put(e, w.name, w.s, w.x, { fade: 1 - out / 0.16, lean: w.lean, rise: w.rise });
       } else {
-        if (!put(f, w.name, w.s, w.x) && w.before) put(f, w.before.name, w.before.s, w.x);
+        if (!put(f, w.name, w.s, w.x, w) && w.before) put(f, w.before.name, w.before.s, w.x);
         const since = t - w.from;
-        if (w.before && since < 0.05 && !q.again && f.showing?.name === w.name) put(e, w.before.name, w.before.s, w.x, 1 - since / 0.05);
+        if (w.before && since < (w.before.name[0] === "s" ? 0.09 : 0.05) && !(q.again && w.before.name[0] !== "s") && f.showing?.name === w.name) put(e, w.before.name, w.before.s, w.x, { fade: 1 - since / (w.before.name[0] === "s" ? 0.09 : 0.05), lean: w.lean, rise: w.rise });
       }
     }
     // the other batter backs up as the ball is bowled
-    const m = this.b?.left ? -1 : 1;
+    const m = this.from || 1;
     const p = this.partner;
-    if (ran && t > start - 0.1) return this.along(p, t - play.t, ran, -CREASE + 1.75, CREASE, -this.side * 1.2, -m * 1.35, 0.4);
-    const k = ramp(t, -0.2, 0.7);
-    p.at = [-m * 1.35, 0, -CREASE - 0.35 + 2.1 * k];
+    if (ran && t > start - 0.1) return this.along(p, t - play.t, ran, -CREASE - 0.35 + 2.1 * ramp(play.t + 0.4, -0.35, 1.1), CREASE, -this.side * 1.2, -m * 1.22, 0.4);
+    const k = ramp(t, -0.35, 1.1);
+    p.at = [-m * 1.22, 0, -CREASE - 0.35 + 2.1 * k];
     p.yaw = 0;
-    if (k > 0.02 && k < 0.98) this.small(p, "r_run", ((k * 2.1) / STRIDE) * NOTES.r_run0.loop);
-    else this.small(p, "r_wait");
+    if (k > 0.01 && k < 0.99) this.runner(p, "walk", (k * 2.1) / STROLL);
+    else this.runner(p, "wait", q.idle || 0);
+  }
+  /** A batter on the move or waiting: large from behind or in front, near the
+   *  main camera; otherwise the small figure. */
+  runner(f, what, turns) {
+    f.scale = 1;
+    const { angle } = f.side(this.q.camera);
+    const [behind, ahead] = [angle > 2.65, angle < 0.5];
+    if ((behind || (ahead && what === "run")) && this.grain(f) > 60) {
+      const n = behind ? `n_${what}` : "n_come";
+      if (f.show(n, what === "wait" ? turns : turns * NOTES[n].loop)) return;
+    }
+    if (what === "wait") this.small(f, "r_wait");
+    else this.small(f, "r_run", turns * NOTES.r_run0.loop);
   }
   /** Between the wickets: from a standing start wherever he was, across to his
    *  side of the pitch in the first few strides. */
@@ -286,7 +370,6 @@ export class Cast {
     let leg = 0;
     while (leg < n && since > runTime(leg + 1)) leg++;
     const [a, b] = leg % 2 ? [to, from] : [from, to];
-    const L = NOTES.r_run0.loop;
     f.scale = 1;
     if (leg >= n) {
       const e = since - runTime(n);
@@ -295,8 +378,8 @@ export class Cast {
       const go = 2.4 * (1 - Math.exp(-e * 1.6));
       f.at = [lane, 0, end + dir * go];
       f.yaw = dir > 0 ? 0 : Math.PI;
-      if (e < 1.1) this.small(f, "r_run", (go / STRIDE) * L);
-      else this.small(f, "r_wait");
+      if (e < 1.1) this.runner(f, "run", go / STRIDE);
+      else this.runner(f, "wait", e);
       return;
     }
     const set = leg ? runTime(leg + 1) - 2.95 : t0;
@@ -304,7 +387,7 @@ export class Cast {
     const e = clamp(s * 1.125 - 0.125 * (1 - Math.exp(-s * 9)));
     f.at = [leg ? lane : mix(x0, lane, smooth((e * Math.abs(b - a)) / 5)), 0, mix(a, b, e)];
     f.yaw = b > a ? 0 : Math.PI;
-    this.small(f, "r_run", ((Math.abs(b - a) * e) / STRIDE) * L);
+    this.runner(f, "run", (Math.abs(b - a) * e) / STRIDE);
   }
 
   bowl(t, play) {
@@ -336,17 +419,27 @@ export class Cast {
     }
     const end = n.t[n.t.length - 1];
     const s = Math.min(t, end);
-    let i = 0;
-    while (i < n.t.length - 1 && n.t[i + 1] <= s) i++;
-    const k = i < n.t.length - 1 ? (s - n.t[i]) / (n.t[i + 1] - n.t[i]) : 0;
-    const go = mix(n.go[i], n.go[Math.min(i + 1, n.go.length - 1)], k);
-    f.at = [ox, 0, oz + go];
+    const far = (s) => {
+      let i = 0;
+      while (i < n.t.length - 1 && n.t[i + 1] <= s) i++;
+      const k = i < n.t.length - 1 ? (s - n.t[i]) / (n.t[i + 1] - n.t[i]) : 0;
+      return [mix(n.go[i], n.go[Math.min(i + 1, n.go.length - 1)], k), i, k];
+    };
+    // off the strip as he slows: he may not run down the middle of it
+    const off = (s) => this.from * 0.42 * smooth((s - 0.35) / 1.1);
+    const [go, i, k] = far(s);
+    f.at = [ox + off(s), 0, oz + go];
     const mv = play ? this.moveOf(play, (x) => x.bowler) : null;
-    if (mv && t > Math.max(mv[1].t0, 0.5)) return this.act(f, mv[0], mv[1], t, play, [ox, oz + n.go[n.go.length - 1]]);
-    if (play?.out && t > play.out.t + 0.3 && play.out.how !== "run out") {
+    // He can break off his run-through once he is upright, not before; and at a
+    // wicket he stays with it, unless it is his catch.
+    const free = Math.max(mv?.[1].t0 ?? 0, 0.46);
+    const his = mv && (["catch", "gather", "dive"].includes(mv[1].then) || !play.out || play.out.how === "run out");
+    if (his && t > free) return this.act(f, mv[0], { ...mv[1], t0: free, t1: Math.max(mv[1].t1, free + 0.16) }, t, play, [ox + off(free), oz + far(free)[0]]);
+    const joy = play?.out ? Math.max(play.out.t + 0.3, 0.8) : Infinity;
+    if (t > joy && play.out.how !== "run out") {
       // arms up, and off to his friends
-      const e = t - play.out.t - 0.3;
-      f.at = [ox * Math.exp(-e * 0.3), 0, oz + n.go[n.go.length - 1] + 2.6 * (1 - Math.exp(-e * 0.9))];
+      const e = t - joy;
+      f.at = [(ox + off(joy)) * Math.exp(-e * 0.3), 0, oz + far(joy)[0] + 2.6 * (1 - Math.exp(-e * 0.9))];
       if (behind) f.show("w_cheer", e, { flip: m });
       else f.show("m_joy", e, { flip: m }) || this.small(f, "f_cheer", e);
       return;
@@ -354,6 +447,17 @@ export class Cast {
     if (behind) f.show(this.act_, s, { flip: m });
     else this.small(f, t < 0.3 ? "f_look" : "f_set");
     grip(n, i, Math.min(i + 1, n.t.length - 1), k, oz + go);
+  }
+  /** Where the bowler has got to, for the cameras. */
+  bowlerAt(t, play) {
+    const n = NOTES[this.act_];
+    const s = clamp(t, n.t[0], n.t[n.t.length - 1]);
+    let i = 0;
+    while (i < n.t.length - 1 && n.t[i + 1] <= s) i++;
+    const m = this.from;
+    const joy = play?.out ? Math.max(play.out.t + 0.3, 0.8) : Infinity;
+    const e = Math.max(0, t - joy);
+    return [(this.origin[0] + m * 0.42 * smooth((s - 0.35) / 1.1)) * Math.exp(-e * 0.3), 0, this.origin[1] + n.go[i] + 2.6 * (1 - Math.exp(-e * 0.9))];
   }
   moveOf(play, f) {
     for (const e of play.moves) if (f(e[0])) return e;
@@ -381,33 +485,52 @@ export class Cast {
       const y0 = face(-m.x, CREASE - m.z);
       const k = play ? ramp(t, play.t + 0.3, play.t + 0.9) : 0;
       f.yaw = y0 + (near(face(aim[0] - m.x, aim[2] - m.z), y0) - y0) * k;
-      const { angle, flip } = f.side(q.camera);
-      if (k < 0.5) {
-        if (angle < 1.1 && this.grain(f) > 130 && f.show("m_ready", (q.idle || 0) + m.x, { flip })) continue;
-        this.small(f, "f_set");
-      } else this.small(f, play.boundary === 6 && t > play.field.t ? "f_hips" : "f_look");
+      if (t < 0.02) {
+        // In with the bowler, a few easy strides, and down as he lets it go.
+        const far = m.close ? 0 : 3.2 * (1 - ramp(t, -2.7, -0.42));
+        f.at = [m.x - Math.sin(y0) * far, 0, m.z - Math.cos(y0) * far];
+        if (far > 0 && far < 3.2) this.small(f, "f_walk", (-far / STROLL) * NOTES.f_walk0.loop + (m.x % 1));
+        else this.settle(f, clamp((t + (m.close ? 0.62 : 0.42)) / 0.4), m, q);
+      } else if (!play || t < play.t + 0.35) this.settle(f, 1, m, q);
+      else if (play.boundary === 6 && t > play.field.t) this.small(f, "f_hips");
+      else this.settle(f, 1 - ramp(t, play.t + 0.35, play.t + 0.85), m, q);
     }
+  }
+  /** Standing (0) to crouched, hands ready (1). */
+  settle(f, low, m, q) {
+    const { angle, flip } = f.side(q.camera);
+    if (angle < 1.1 && this.grain(f) > 100) {
+      if (low >= 1 ? f.show("m_ready", (q.idle || 0) + m.x, { flip }) : f.show("m_crouch", low * 0.4, { flip })) return;
+    }
+    if (low <= 0) this.small(f, "f_look");
+    else if (low >= 1) this.small(f, "f_set");
+    else this.small(f, "f_crouch", low * 0.4);
   }
   /** Behind the stumps: down, up with the ball, and gather. */
   keep(f, m, mv, t, play) {
     f.at = [m.x, 0, m.z];
     f.yaw = Math.PI;
-    if (play?.out && t > play.out.t + (play.out.how === "caught behind" ? 0.5 : 0.25)) {
-      f.show("k_cheer", t - play.out.t);
-      return;
-    }
+    const cheer = play?.out && t > play.out.t + (play.out.how === "caught behind" ? 0.5 : 0.25);
     const taking = play && mv && (mv.then === "catch" || mv.then === "gather" || mv.then === "dive");
     if (taking) {
       const [bx, by] = [mv.ball[0] - m.x, mv.ball[1]];
       const wide = Math.abs(bx) > 0.32 && by < 1.2;
-      const k = smooth((t - mv.t0) / Math.max(0.1, mv.t1 - mv.t0));
+      const go = Math.max(play.t + 0.06, Math.min(mv.t0, mv.at - 0.45));
+      const k = smooth((t - go) / Math.max(0.1, mv.at - go));
       // he faces us, so his left is on our right: +x of the world is his right
       f.at[0] = m.x + (bx - (wide ? Math.sign(bx) * 0.72 : 0)) * k;
+      if (cheer) return void f.show("k_cheer", t - play.out.t);
       f.show(by > 1.05 ? "k_high" : wide ? "k_side" : "k_take", t - mv.at, { flip: wide && bx > 0 ? -1 : 1 }) || f.show("k_rise", 1);
       if (t >= mv.at && !play.field?.throw) this.held = { p: [mix(mv.ball[0], f.at[0], ramp(t, mv.at, mv.at + 0.2)), Math.max(0.6, by * 0.9), m.z - 0.38] };
       return;
     }
-    if (mv && t > mv.t0) return this.act(f, m, mv, t, play, [m.x, m.z]);
+    if (mv && t > mv.t0) {
+      this.act(f, m, mv, t, play, [m.x, m.z]);
+      // where he has got to, if he has stopped
+      if (cheer && t > mv.t1 && this.grain(f) > 60) f.show("k_cheer", t - play.out.t);
+      return;
+    }
+    if (cheer) return void f.show("k_cheer", t - play.out.t);
     if (t < 0.14) f.show("k_squat", this.q.idle || 0);
     else f.show("k_rise", t - 0.14);
   }
@@ -457,8 +580,25 @@ export class Cast {
         const rx = c.matrixWorld.elements[0];
         const rz = c.matrixWorld.elements[2];
         const side = Math.sign((ball[0] - f.at[0]) * rx + (ball[2] - f.at[2]) * rz) || 1;
+        // Launch from where he can get a hand to it; then it goes with the hand.
+        // Close to, that is along the picture; from afar, along the ground.
+        const l = Math.hypot(ball[0] - x0, ball[2] - z0) || 1;
+        const [ux, uz] = close ? [rx * side, rz * side] : [(ball[0] - x0) / l, (ball[2] - z0) / l];
+        const n = NOTES.m_dive;
+        const hand = (q) => {
+          let i = 0;
+          while (i < n.t.length - 2 && n.t[i + 1] <= q) i++;
+          const k = clamp((q - n.t[i]) / (n.t[i + 1] - n.t[i]));
+          return n.hand[i].map((v, c) => mix(v, n.hand[i + 1][c], k));
+        };
+        const reach = hand(0)[0];
+        const k = smooth((s + lead) / lead);
+        f.at = [mix(f.at[0], ball[0] - ux * reach, k), 0, mix(f.at[2], ball[2] - uz * reach, k)];
         if (!(close && f.show("m_dive", s, { flip: side }))) f.show("f_dive", s, { flip: side });
-        if (this.held) this.held.p = [ball[0], Math.max(0.12, ball[1] * Math.exp(-s * 4)), ball[2]];
+        if (this.held) {
+          const h = hand(s);
+          this.held.p = [f.at[0] + ux * h[0], mix(ball[1], Math.max(BALL.r, h[1]), ramp(s, 0, 0.1)), f.at[2] + uz * h[0]];
+        }
         return;
       }
       if (w && t > w.t0 - 0.3) {
@@ -483,7 +623,7 @@ export class Cast {
 
   umpire(t, play) {
     const [a, b] = this.umpires;
-    a.at = [this.b?.left ? 0.25 : -0.25, 0, -PITCH.half - 1.5];
+    a.at = [-0.3 * (this.from || 1), 0, -PITCH.half - 1.5];
     a.yaw = 0;
     b.at = [-this.side * 19, 0, CREASE];
     b.yaw = face(this.side * 19, 0);
@@ -496,6 +636,7 @@ export class Cast {
       else if (play.extra === "wide") (sign = "wide"), (from = play.t + 0.25);
     }
     const { angle } = a.side(this.q.camera);
+    if (angle > 2.6 && this.grain(a) > 60 && a.show("u_back", this.q.idle + 1.3)) return;
     if (angle > 1.1 || this.grain(a) < 60) return void this.small(a, "f_look");
     if (sign && t > from) a.show(`u_${sign}`, t - from) || a.show("u_stand", 0);
     else a.show("u_stand", t) || this.small(a, "f_look");
@@ -531,28 +672,59 @@ export class Cast {
       if (l > 0.1) this.turned.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(w[0] / l, w[1] / l, w[2] / l), l * dt));
     } else if (t < 0) this.turned.setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
     b.quaternion.copy(this.turned);
-    // From the far side of the ground a ball is a pixel or two; let it be seen.
+    // Always its own size, against everything round it. Only where that would
+    // be less than a dot on the glass is it kept to a dot.
     const away = camera.position.distanceTo(b.position);
-    const px = (BALL.r / (away * Math.tan((camera.fov * Math.PI) / 360))) * (this.q.pixels || 700) * 0.5;
-    const after = !!play && t > play.t + 0.1;
-    b.scale.setScalar(clamp((after ? 4.4 : 5) / px, 1, after ? 5 : 1.6));
-    const lost = after && !this.heldNow && px < 3.4;
-    this.halo.visible = lost;
-    if (lost) {
-      this.halo.position.copy(b.position);
-      this.halo.scale.setScalar(BALL.r * b.scale.x * 9);
-    }
+    const px = (BALL.r / (away * Math.tan((camera.fov * Math.PI) / 360))) * (this.q.pixels || 700);
+    b.scale.setScalar(Math.max(1, DOT / px));
+    b.material.emissiveIntensity = this.glow * (px < 4 ? 2.4 : 1);
     this.trail(t, play, camera, speed, p);
+    this.flight(t, play, camera);
+  }
+  /** The broadcaster's drawing: the way it has come through the air, and a ring
+   *  where it lands. Nothing for what goes along the ground. */
+  flight(t, play, camera) {
+    const k = play?.after;
+    const first = play?.hit && play.lofted ? k.bounces[0]?.t ?? k.end : 0;
+    const down = play?.field?.caught ? play.field.t : Math.min(first, k?.end ?? 0);
+    const on = first && t > play.t + 0.25 && t < down + 1.1;
+    this.line.visible = !!on;
+    this.spot.visible = !!on && t > down && !play.field.caught;
+    if (!on) return;
+    const head = Math.min(t, down);
+    const long = Math.min(0.85, head - play.t - 0.1);
+    const pos = this.line.geometry.attributes.position;
+    const c = camera.position;
+    const px = (2 * Math.tan((camera.fov * Math.PI) / 360)) / (this.q.pixels || 800);
+    for (let i = 0; i < this.lineN; i++) {
+      const q = k.at(head - (long * i) / (this.lineN - 1));
+      const next = k.at(head - (long * (i + 1)) / (this.lineN - 1));
+      const x = unit(cross([q[0] - next[0], q[1] - next[1], q[2] - next[2]], [c.x - q[0], c.y - q[1], c.z - q[2]]));
+      const w = px * Math.hypot(c.x - q[0], c.y - q[1], c.z - q[2]) * 0.9;
+      pos.setXYZ(i * 2, q[0] + x[0] * w, q[1] + x[1] * w, q[2] + x[2] * w);
+      pos.setXYZ(i * 2 + 1, q[0] - x[0] * w, q[1] - x[1] * w, q[2] - x[2] * w);
+    }
+    pos.needsUpdate = true;
+    this.line.material.uniforms.uK.value = 0.85 * (1 - ramp(t, down + 0.2, down + 1.1));
+    if (this.spot.visible) {
+      const e = k.at(down);
+      const s = (t - down) / 1.1;
+      this.spot.position.set(e[0], Math.max(0.03, e[1]), e[2]);
+      if (e[1] < 0.3) this.spot.rotation.set(-Math.PI / 2, 0, 0);
+      else this.spot.quaternion.copy(camera.quaternion);
+      this.spot.scale.setScalar(0.5 + 1.5 * smooth(s * 2));
+      this.spot.material.opacity = 1 - smooth((s - 0.4) / 0.6);
+    }
   }
   trail(t, play, camera, speed, p) {
-    const on = speed > 9 && t > 0.02;
+    const on = speed > 6 && t > 0.02;
     this.tail.visible = on;
     if (!on) return;
     const pos = this.tail.geometry.attributes.position;
     const at = (s) => (play ? ballAt(play, Math.max(0, s)) : this.delivery.track.at(Math.max(0, s)));
     const c = camera.position;
-    const len_ = 0.07;
-    const w0 = BALL.r * this.ball.scale.x * 0.85;
+    const len_ = SHUTTER * (this.q.rate || 1);
+    const w0 = BALL.r * this.ball.scale.x * 0.96;
     let prev = p;
     for (let i = 0; i < this.tailN; i++) {
       const s = t - (len_ * i) / (this.tailN - 1);
@@ -560,7 +732,7 @@ export class Cast {
       const q = play && t > play.t ? at(Math.max(s, play.t)) : at(s);
       const dir = i ? [prev[0] - q[0], prev[1] - q[1], prev[2] - q[2]] : [0, 0, 1];
       const x = unit(cross(Math.hypot(...dir) < 1e-5 ? [0, 0, 1] : dir, [c.x - q[0], c.y - q[1], c.z - q[2]]));
-      const w = i ? w0 * (1 - 0.75 * (i / this.tailN)) : 0;
+      const w = w0;
       pos.setXYZ(i * 2, q[0] + x[0] * w, q[1] + x[1] * w, q[2] + x[2] * w);
       pos.setXYZ(i * 2 + 1, q[0] - x[0] * w, q[1] - x[1] * w, q[2] - x[2] * w);
       prev = q;
@@ -589,7 +761,7 @@ export class Cast {
   portrait(time, camera) {
     this.q = { camera, pixels: 800 };
     for (const f of [...this.everyone, this.echo]) f.hide();
-    this.ball.visible = this.tail.visible = this.halo.visible = false;
+    this.ball.visible = this.tail.visible = this.line.visible = this.spot.visible = false;
     const f = this.striker;
     f.at = [0, 0, CREASE];
     f.scale = 1;
@@ -602,13 +774,14 @@ export class Cast {
     this.ball.visible = true;
   }
   /** Whoever stands between a close camera and what it is looking at. */
-  between(from, to) {
+  between({ pos: from, look: to, fov }) {
+    const wide = Math.tan((fov * Math.PI) / 360) * 0.5;
     const [dx, dz] = [to[0] - from[0], to[2] - from[2]];
     const d = Math.hypot(dx, dz);
     return this.everyone.filter((f) => {
       const [x, z] = [f.at[0] - from[0], f.at[2] - from[2]];
       const along = (x * dx + z * dz) / d;
-      return along > -0.5 && along < d - 1.1 && Math.abs(x * dz - z * dx) / d < 0.6 + along * 0.26;
+      return along > -0.5 && along < d - 1.1 && Math.abs(x * dz - z * dx) / d < 0.55 + along * wide;
     });
   }
   /** Keep someone out of a shot. */
@@ -620,8 +793,7 @@ export class Cast {
   dispose() {
     for (const f of [...this.everyone, this.echo]) f.dispose();
     for (const t of this.texts) t.dispose();
-    this.halo.material.dispose();
-    for (const o of [this.ball, this.tail, this.blobs]) {
+    for (const o of [this.ball, this.tail, this.line, this.spot, this.blobs]) {
       o.geometry.dispose();
       o.material.dispose();
     }

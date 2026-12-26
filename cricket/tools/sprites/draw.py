@@ -9,7 +9,9 @@ and trousers swing, fold and settle.
 
 Everything is drawn grey. The sun shines only in red and the sky only in blue,
 so one picture holds both kinds of light apart and the game can put any kit,
-any skin and any time of day on it. A second picture says what each pixel is.
+any skin and any time of day on it. A second picture says what each pixel is, and
+a third where each pixel goes by the next picture and where it was in the one
+before, so that the game can draw every moment in between.
 
 Blender's frame here: x ahead of the person, y to the left, z up.
 """
@@ -57,6 +59,9 @@ def reset():
     v.use_pass_material_index = True
     a = v.aovs.add()
     a.name, a.type = "mark", "VALUE"
+    for name in ("ahead", "behind"):
+        a = v.aovs.add()
+        a.name, a.type = name, "COLOR"
     return s
 
 
@@ -113,6 +118,9 @@ def stuff(part):
     N = Nodes(m.node_tree)
     b = N.n.get("Principled BSDF")
     out = N.make("ShaderNodeOutputAOV", aov_name="mark")
+    for name in ("ahead", "behind"):
+        o = N.make("ShaderNodeOutputAOV", aov_name=name)
+        N.link(N.make("ShaderNodeAttribute", attribute_name=name).outputs["Vector"], o.inputs["Color"])
     rest = N.make("ShaderNodeAttribute", attribute_name="rest").outputs["Vector"]
     aux = N.make("ShaderNodeAttribute", attribute_name="aux").outputs["Fac"]
     sep = N.make("ShaderNodeSeparateXYZ")
@@ -148,7 +156,7 @@ def stuff(part):
         long_ = ridge(7.0, (1.0, 1.0, 0.42) if part != TROUSER else (1.0, 1.0, 0.26), 1.6)
         cross_ = ridge(9.0, (0.55, 0.55, 1.5), 1.8)
         fold = N.math("ADD", N.math("MULTIPLY", long_, N.math("ADD", 0.5, N.math("MULTIPLY", push, 0.4))), N.math("MULTIPLY", cross_, N.math("ADD", 0.12, N.math("MULTIPLY", push, 1.0))))
-        bump = [(fold, 0.017 if part != TRIM else 0.002), (weave, 0.00015)]
+        bump = [(fold, 0.0125 if part != TRIM else 0.002), (weave, 0.00015)]
         b.inputs["Sheen Weight"].default_value = 0.25
         b.inputs["Sheen Roughness"].default_value = 0.5
         if part == SHIRT:
@@ -358,6 +366,8 @@ def mesh_object(name, p, t, mats, face_mat, rest=None, aux=None, quads=True):
     r = me.attributes.new("rest", "FLOAT_VECTOR", "POINT")
     r.data.foreach_set("vector", np.asarray(p if rest is None else rest, "f4").ravel())
     me.attributes.new("push", "FLOAT", "POINT")
+    for name in ("ahead", "behind"):
+        me.attributes.new(name, "FLOAT_VECTOR", "POINT")
     a = me.attributes.new("aux", "FLOAT", "POINT")
     a.data.foreach_set("value", np.asarray(np.zeros(len(p)) if aux is None else aux, "f4"))
     me.update()
@@ -526,6 +536,16 @@ class Figure:
         if self.bat and bat is not None:
             self.bat_now = bat
 
+    def bat_points(self, bat):
+        """The points of the bat, in the world, for one place of it."""
+        if "bat_rest" not in self.__dict__:
+            me = self.bat.data
+            p = np.zeros(len(me.vertices) * 3, "f4")
+            me.vertices.foreach_get("co", p)
+            self.bat_rest = p.reshape(-1, 3).astype(float)
+        o, d, n = (np.array(f3(v)) for v in bat)
+        return o + self.bat_rest @ np.stack([n, np.cross(-d, n), -d])
+
     def show(self):
         for part in self.parts:
             me = part["ob"].data
@@ -660,6 +680,7 @@ def light(scene, view):
     cx, cy = view["cx"], view["cy"]
     c0 = -left * -1 * 0 + (-left) * 0  # keep numpy shape
     centre = c0 + (-left) * ((W / 2 - cx) / ppm) + upv * ((cy - H / 2) / ppm)
+    scene["across"], scene["up"] = [float(v) for v in -left * ppm], [float(v) for v in upv * ppm]
     co.location = tuple(centre + back * 20)
     co.rotation_mode = "QUATERNION"
     co.rotation_quaternion = mathutils.Vector(tuple(back)).to_track_quat("Z", "Y")
@@ -685,8 +706,7 @@ def read(path):
             for k, c in part.channels.items():
                 ch[k] = c.pixels
     get = lambda name: next(v for k, v in ch.items() if name in k)
-    rgba, idx, mark = get("Combined"), get("Material Index"), get("mark")
-    return rgba.astype("f4"), idx.astype("f4"), mark.astype("f4")
+    return tuple(get(k).astype("f4") for k in ("Combined", "Material Index", "mark", "ahead", "behind"))
 
 
 def main(job_file, out_dir, only=None):
@@ -699,6 +719,9 @@ def main(job_file, out_dir, only=None):
     fig = Figure(job["wear"], job.get("detail", 1), job.get("cloth", True), job.get("bat", False))
     t0, t_last, n, sim = time.time(), None, 0, 0.0
     keep = []
+    # Move him first, all the way through, then draw: each picture has to know
+    # the next.
+    drawn = []
     for i, f in enumerate(job["frames"]):
         dt = None if t_last is None else max(1e-3, f["t"] - t_last)
         t_last = f["t"]
@@ -707,6 +730,20 @@ def main(job_file, out_dir, only=None):
         sim += time.time() - t1
         if not f.get("draw", True) or (only is not None and i not in only):
             continue
+        drawn.append((i, f, [p["last"].astype("f4") for p in fig.parts]))
+    across, upward = np.array(s["across"]), np.array(s["up"])
+    flat = lambda x: np.stack([x @ across, -(x @ upward), np.zeros(len(x))], 1)  # pixels, down the page
+    for n, (i, f, shapes) in enumerate(drawn):
+        for k, part in enumerate(fig.parts):
+            part["last"] = shapes[k]
+        near = {"ahead": n + 1, "behind": n - 1}
+        for name, j in near.items():
+            j = j % len(drawn) if job.get("loop") else min(max(j, 0), len(drawn) - 1)
+            for k, part in enumerate(fig.parts):
+                part["ob"].data.attributes[name].data.foreach_set("vector", flat(drawn[j][2][k] - shapes[k]).astype("f4").ravel())
+            if fig.bat:
+                fig.bat.data.attributes[name].data.foreach_set("vector", flat(fig.bat_points(drawn[j][1]["bat"]) - fig.bat_points(f["bat"])).astype("f4").ravel())
+        fig.bat_now = f.get("bat")
         fig.blur = f.get("blur")
         fig.show()
         s.render.use_motion_blur = bool(fig.blur)
@@ -714,7 +751,7 @@ def main(job_file, out_dir, only=None):
         tmp = out / f"_{job['name']}.exr"
         s.render.filepath = str(tmp)
         bpy.ops.render.render(write_still=True)
-        rgba, idx, mark = read(tmp)
+        rgba, idx, mark, ahead, behind = read(tmp)
         a = rgba[..., 3]
         rgb = rgba[..., :3] / np.maximum(a, 1e-3)[..., None]
         idx = np.round(idx)
@@ -729,11 +766,10 @@ def main(job_file, out_dir, only=None):
         # light on a perfectly white version of the same thing; 0..2 kept
         lit = np.clip(rgb / alb[..., None] / 2, 0, 1) ** (1 / 2.2)
         img = np.concatenate([lit, a[..., None].clip(0, 1)], 2)
-        keep.append((i, (img * 255 + 0.5).astype("u1"), part | (np.round(mark / np.maximum(a, 1e-3) * 15).clip(0, 15).astype("u1") << 4)))
-        n += 1
-    np.savez_compressed(out / f"{job['name']}.npz", index=np.array([k[0] for k in keep]), light=np.stack([k[1] for k in keep]), what=np.stack([k[2] for k in keep]))
+        keep.append((i, (img * 255 + 0.5).astype("u1"), part | (np.round(mark / np.maximum(a, 1e-3) * 15).clip(0, 15).astype("u1") << 4), np.concatenate([ahead[..., :2], behind[..., :2]], 2) / np.maximum(a, 1e-3)[..., None]))
+    np.savez_compressed(out / f"{job['name']}.npz", index=np.array([k[0] for k in keep]), light=np.stack([k[1] for k in keep]), what=np.stack([k[2] for k in keep]), flow=np.stack([k[3] for k in keep]).astype("f2"))
     (out / f"_{job['name']}.exr").unlink(missing_ok=True)
-    print(f"{job['name']}: {n} pictures, {time.time() - t0:.0f} s, {sim:.0f} of them cloth")
+    print(f"{job['name']}: {len(keep)} pictures, {time.time() - t0:.0f} s, {sim:.0f} of them cloth")
 
 
 if __name__ == "__main__":

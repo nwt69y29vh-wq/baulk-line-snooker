@@ -1,6 +1,6 @@
 /** field.js: the grass, the strip and its creases, stumps, rope and boards. */
 import * as THREE from "../../vendor/three.min.js";
-import { CREASE, PITCH, STUMPS } from "../config.js";
+import { BOARDS, CREASE, PITCH, STUMPS } from "../config.js";
 import { rope } from "../game/fielding.js";
 import { clamp, seeded, smooth } from "../core/vec.js";
 import { Boards, grass, noise, scuff, strip, stumpSkin } from "./textures.js";
@@ -202,7 +202,7 @@ diffuseColor.rgb *= .8 + .22 * gN.g + .26 * g2.b;`)
 
     /* ---- boards ---- */
     this.boards = new Boards(accent);
-    const bg = ribbon(ground, [[4.2, 0.02], [4.2, 0.92]], { steps: 180, length: 24 });
+    const bg = ribbon(ground, [[BOARDS.out, 0.02], [BOARDS.out, BOARDS.high]], { steps: 180, length: 24 });
     const buv = bg.attributes.uv;
     for (let i = 0; i < buv.count; i++) buv.setY(i, i % 2);
     const bright = look.night ? 1.1 : look.lamps > 0.2 ? 0.75 : 0.42;

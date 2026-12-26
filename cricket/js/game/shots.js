@@ -21,7 +21,7 @@
  */
 export const SHOTS = [
   { id: "blockF", name: "Forward defence", az: [-30, 35], len: [0, 7.6], h: [0, 0.75], off: [-0.25, 0.4], z: [0.45, 0.95], want: 0.35, bat: "v", body: "drive", speed: 0.2, soft: true, foot: "front" },
-  { id: "blockB", name: "Back-foot defence", az: [-35, 35], len: [6.4, 13], h: [0.55, 1.3], off: [-0.25, 0.4], z: [-0.2, 0.25], want: 0.9, bat: "v", body: "punch", speed: 0.2, soft: true, foot: "back" },
+  { id: "blockB", name: "Back-foot defence", az: [-35, 35], len: [6.4, 13], h: [0.62, 1.2], off: [-0.25, 0.4], z: [-0.2, 0.3], want: 0.84, bat: "v", body: "punch", speed: 0.2, soft: true, foot: "back" },
   { id: "straight", name: "Straight drive", az: [-10, 13], len: [0, 6.4], h: [0, 0.78], off: [-0.2, 0.3], z: [0.5, 1.05], want: 0.36, bat: "v", body: "drive", speed: 1, loft: 33, foot: "front" },
   { id: "offdrive", name: "Off drive", az: [13, 34], len: [0, 6.2], h: [0, 0.75], off: [-0.08, 0.5], z: [0.5, 1.05], want: 0.34, bat: "v", body: "drive", speed: 1, loft: 33, foot: "front" },
   { id: "cover", name: "Cover drive", az: [34, 70], len: [0, 6.2], h: [0, 0.75], off: [0.08, 0.75], z: [0.45, 1.0], want: 0.34, bat: "v", body: "drive", speed: 1, loft: 31, foot: "front" },
@@ -29,9 +29,9 @@ export const SHOTS = [
   { id: "ondrive", name: "On drive", az: [-36, -10], len: [0, 6.2], h: [0, 0.75], off: [-0.35, 0.14], z: [0.5, 1.05], want: 0.36, bat: "v", body: "drive", speed: 0.97, loft: 34, foot: "front" },
   { id: "flick", name: "Flick", az: [-104, -36], len: [0, 7.8], h: [0.05, 0.95], off: [-0.5, 0.1], z: [0.3, 0.85], want: 0.5, bat: "v", body: "flick", speed: 0.82, loft: 32, foot: "front" },
   { id: "glance", name: "Leg glance", az: [-168, -98], len: [0, 13], h: [0.1, 1.2], off: [-0.7, 0.0], z: [0.1, 0.6], want: 0.6, bat: "v", body: "flick", speed: 0.34, loft: 24, foot: "front", soft: true },
-  { id: "punch", name: "Back-foot punch", az: [-22, 66], len: [6, 11], h: [0.6, 1.3], off: [-0.12, 0.55], z: [-0.25, 0.25], want: 0.9, bat: "v", body: "punch", speed: 0.8, loft: 26, foot: "back" },
-  { id: "cut", name: "Square cut", az: [64, 116], len: [6.2, 13], h: [0.45, 1.3], off: [0.26, 1.1], z: [-0.5, -0.05], want: 0.9, bat: "h", body: "cut", speed: 0.94, loft: 26, foot: "back" },
-  { id: "latecut", name: "Late cut", az: [114, 168], len: [3.5, 13], h: [0.2, 1.2], off: [0.1, 0.9], z: [-0.75, -0.35], want: 0.7, bat: "h", body: "cut", speed: 0.4, loft: 20, foot: "back", soft: true },
+  { id: "punch", name: "Back-foot punch", az: [-22, 66], len: [6, 11], h: [0.64, 1.2], off: [-0.12, 0.55], z: [-0.2, 0.3], want: 0.84, bat: "v", body: "punch", speed: 0.8, loft: 26, foot: "back" },
+  { id: "cut", name: "Square cut", az: [64, 116], len: [6.2, 13], h: [0.5, 1.15], off: [0.26, 1.1], z: [-0.5, -0.05], want: 0.9, bat: "h", body: "cut", speed: 0.94, loft: 26, foot: "back" },
+  { id: "latecut", name: "Late cut", az: [114, 168], len: [3.5, 13], h: [0.2, 1.2], off: [0.1, 0.9], z: [-0.55, -0.15], want: 0.66, bat: "h", body: "late", speed: 0.4, loft: 20, foot: "back", soft: true },
   { id: "uppercut", name: "Upper cut", az: [100, 168], len: [8.6, 14], h: [1.0, 2.0], off: [0.0, 1.0], z: [-0.5, -0.1], want: 1.45, bat: "h", body: "cut", speed: 0.8, loft: 40, foot: "back", up: true },
   { id: "pull", name: "Pull", az: [-126, -34], len: [6.8, 13], h: [0.6, 1.4], off: [-0.5, 0.42], z: [0.3, 0.8], want: 1.1, bat: "h", body: "pull", speed: 0.98, loft: 30, foot: "back" },
   { id: "hook", name: "Hook", az: [-160, -70], len: [9, 14], h: [1.25, 2.0], off: [-0.45, 0.35], z: [0.2, 0.7], want: 1.55, bat: "h", body: "pull", speed: 0.92, loft: 36, foot: "back" },
@@ -62,7 +62,7 @@ export function choose(w) {
     const z = (s.z[0] + s.z[1]) / 2;
     const h = w.height(z);
     const off = w.off(z);
-    const ball = fit(w.len, s.len, 1.5) * fit(h, s.h, 0.22) * fit(off, s.off, 0.2);
+    const ball = fit(w.len, s.len, 1.5) * fit(h, s.h, 0.15) * fit(off, s.off, 0.2);
     let k = Math.max(ball, 0.004) * turnFit(w.az, s.az, 20);
     if (s.only) k *= (s.only === "spin") === w.spin ? 1.12 : 0.02;
     // A soft swipe is a defensive shot, a hard one is not.

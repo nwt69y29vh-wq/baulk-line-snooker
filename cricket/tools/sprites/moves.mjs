@@ -103,7 +103,13 @@ function bodyOf(body, c, back, up, az) {
   for (const s of "LR") {
     const a = step(footOf(READY, s), footOf(m0, s), plan[s], s === "L" ? (back ? 0.05 : 0.085) : back ? 0.06 : 0.0);
     const b = step(footOf(m0, s), footOf(e, s), [0.015, 0.36], 0);
-    feet[s] = (t) => (t < 0.015 ? a(t) : b(t));
+    // Before a stride forward the back foot unweights and goes across first.
+    const hop = !back && s === "R" ? (t) => Math.sin(Math.PI * clamp((t + 0.42) / 0.2)) : () => 0;
+    feet[s] = (t) => {
+      const f = t < 0.015 ? a(t) : b(t);
+      const h = hop(t);
+      return h > 0 ? { p: add(f.p, [0, 0.035 * h, 0]), toe: [f.toe[0], f.toe[1] + 0.3 * h] } : f;
+    };
   }
   const knee = (s, t) => mix(READY["knee" + s] ?? READY["toe" + s][0], m0["knee" + s] ?? m0["toe" + s][0], smooth((t + 0.3) / 0.25)) * (t > 0 ? 1 - 0.45 * smooth(t / 0.3) : 1);
   return (t) => {
@@ -118,7 +124,7 @@ function bodyOf(body, c, back, up, az) {
   };
 }
 
-const GENERIC = { false: bodyOf("drive", [-0.16, 0.36, 0.74], false, 0, 5), true: bodyOf("punch", [-0.16, 0.9, 0.05], true, 0, 5) };
+const GENERIC = { false: bodyOf("drive", [-0.16, 0.36, 0.74], false, 0, 5), true: bodyOf("punch", [-0.16, 0.8, 0.06], true, 0, 5) };
 const preBat = (t, back = false) => between(LIFTED, cocked(back), smooth((t + 0.42) / 0.26));
 
 export function strokeOf(name) {
@@ -130,7 +136,7 @@ export function strokeOf(name) {
   const aim = [-Math.sin(a) * Math.cos(el), Math.sin(el), Math.cos(a) * Math.cos(el)];
   const { n } = faceFor([0, q.c[1] < 0.5 ? -1.5 : 1.5, -30], [0, 0, 0], aim, q.speed);
   const d = unit(flatten(LIE[shot.body](q.c), n));
-  const swing = swingOf({ c: q.c, d, n, speed: q.speed, body: shot.body, t0: -0.155, hit: 0, soft: shot.soft && shot.body !== "cut", from: cocked(back) });
+  const swing = swingOf({ c: q.c, d, n, speed: q.speed, body: shot.body, t0: -0.155, hit: 0, soft: shot.soft && shot.body !== "late", from: cocked(back) });
   const own = bodyOf(shot.body, q.c, back, !!q.up, q.az);
   const base = GENERIC[back];
   return {

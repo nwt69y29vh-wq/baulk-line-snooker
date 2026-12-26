@@ -5,6 +5,11 @@
  * second sheet says what the point is: skin, shirt, pad, willow. Here the two
  * are put together with a team's colours and the light of the hour, so one set
  * of drawings serves every country, kit, skin and time of day.
+ *
+ * A third, small sheet says where each point goes by the next picture and where
+ * it was in the one before. Between two pictures both are bent along that way
+ * and meet, so he moves at whatever rate the screen shows, in slow motion too.
+ * A bat turns too far for that: it is lifted out of both and swung along its arc.
  */
 import * as THREE from "../../vendor/three.min.js";
 import data from "./sprites-data.js";
@@ -15,12 +20,16 @@ const SIZES = Object.fromEntries(Object.values(data).map((n) => [n.sheet, n.size
 
 /* ------------------------------------------------------------- the sheets */
 
+const tex = (im, o) => Object.assign(new THREE.Texture(im), { flipY: false, premultiplyAlpha: false, colorSpace: THREE.NoColorSpace, needsUpdate: true, ...o });
+const LIGHT = { minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true, anisotropy: 2 };
+
 /** Fetches sheets, keeps the ones in use on the graphics chip. */
 export class Library {
   constructor(renderer) {
     this.renderer = renderer;
     this.room = 200; // megabytes of pictures to keep ready
     this.fine = 1; // less than 1 on phones that need the memory
+    this.loose = 1; // for the strokes that might be played, of which there are many
     this.pins = new Set(); // sheets that must not go
     this.sheets = new Map();
     this.blobs = new Map();
@@ -37,11 +46,15 @@ export class Library {
     }
     return this.blobs.get(file);
   }
-  async picture(file, size = null) {
+  /** How large to keep a sheet, as a share of how it was drawn. */
+  share(name) {
+    return name.startsWith("s_") ? this.loose : this.fine;
+  }
+  async picture(file, size = null, k = 1) {
     const b = await this.blob(file);
     try {
       const o = { premultiplyAlpha: "none", colorSpaceConversion: "none" };
-      if (size) Object.assign(o, { resizeWidth: Math.round(size[0] * this.fine), resizeHeight: Math.round(size[1] * this.fine), resizeQuality: "high" });
+      if (size && k < 1) Object.assign(o, { resizeWidth: Math.round(size[0] * k), resizeHeight: Math.round(size[1] * k), resizeQuality: "high" });
       return await createImageBitmap(b, o);
     } catch {
       const i = new Image();
@@ -54,17 +67,20 @@ export class Library {
   want(name) {
     let s = this.sheets.get(name);
     if (!s) {
-      s = { name, ready: false, used: this.clock, light: null, what: null, mb: 0 };
-      s.done = Promise.all([this.picture(`${name}.webp`, this.fine < 1 ? SIZES[name] : null), this.picture(`${name}-id.webp`)])
-        .then(([a, b]) => {
+      s = { name, ready: false, used: this.clock, light: null, what: null, flow: null, mb: 0 };
+      s.done = Promise.all([this.picture(`${name}.webp`, SIZES[name], this.share(name)), this.picture(`${name}-id.webp`), this.picture(`${name}-go.webp`)])
+        .then(([a, b, g]) => {
           if (this.sheets.get(name) !== s) return s;
-          const tex = (im, o) => Object.assign(new THREE.Texture(im), { flipY: false, premultiplyAlpha: false, colorSpace: THREE.NoColorSpace, needsUpdate: true, ...o });
-          s.light = tex(a, { minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true, anisotropy: 2 });
+          s.light = tex(a, LIGHT);
           s.what = tex(b, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false, format: THREE.RedFormat, unpackAlignment: 1 });
-          s.mb = (a.width * a.height * 5.4) / 1e6 + (b.width * b.height) / 1e6;
+          s.flow = tex(g, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false, format: THREE.RGFormat, unpackAlignment: 1 });
+          s.small = (b.width * b.height + 2 * g.width * g.height) / 1e6;
+          s.mb = (a.width * a.height * 5.4) / 1e6 + s.small;
           // on to the chip now, not in the middle of a shot
           this.renderer.initTexture(s.light);
           this.renderer.initTexture(s.what);
+          this.renderer.initTexture(s.flow);
+          g.close?.();
           a.close?.();
           b.close?.();
           s.ready = true;
@@ -80,6 +96,26 @@ export class Library {
     }
     s.used = this.clock;
     return s;
+  }
+  /** This one will be seen close up: get it as it was drawn. */
+  async sharpen(...sequences) {
+    for (const n of sequences) {
+      const name = data[n]?.sheet;
+      if (!name || this.share(name) >= this.fine) continue;
+      const s = await this.want(name).done;
+      if (!s?.ready || s.sharp) continue;
+      s.sharp = true;
+      const a = await this.picture(`${name}.webp`, SIZES[name], this.fine).catch(() => null);
+      if (!a || this.sheets.get(name) !== s) continue;
+      const light = tex(a, LIGHT);
+      s.mb = (a.width * a.height * 5.4) / 1e6 + s.small;
+      this.renderer.initTexture(light);
+      a.close?.();
+      const old = s.light;
+      s.light = light;
+      requestAnimationFrame(() => old.dispose());
+      this.prune();
+    }
   }
   /** Ask for the sheets that some sequences are on. */
   need(...sequences) {
@@ -105,10 +141,11 @@ export class Library {
     s.ready = false;
     s.light?.dispose();
     s.what?.dispose();
+    s.flow?.dispose();
   }
   /** Quietly fetch the rest, so that it is there without a signal later. */
   async stock() {
-    for (const f of new Set(Object.values(data).map((n) => n.sheet))) for (const e of ["", "-id"]) {
+    for (const f of new Set(Object.values(data).map((n) => n.sheet))) for (const e of ["", "-id", "-go"]) {
       await this.blob(`${f}${e}.webp`).catch(() => {});
       await new Promise((r) => setTimeout(r, 60));
     }
@@ -140,12 +177,34 @@ varying vec2 vM;`;
 const PICK = `
 varying vec2 vM;
 uniform sampler2D uLight;
-uniform vec4 uR0, uR1; uniform vec2 uO0, uO1; uniform vec2 uSize; uniform float uPpm, uMix, uFlip;
-// from metres round the feet to a place on the sheet; w is 1 inside the picture
-vec3 spot(vec4 r, vec2 o) {
-  vec2 p = o + vec2(vM.x * uFlip, -vM.y) * uPpm;
+uniform sampler2D uFlow;
+uniform vec4 uR0, uR1; uniform vec2 uO0, uO1; uniform vec2 uSize; uniform float uPpm, uMix, uFlip, uMost, uLean, uRise;
+// how a point of a picture moves: part 0. on to the next, .5 back to the last
+vec2 flow(vec4 r, vec2 p, float part) {
+  vec2 at = (r.xy + clamp(p, vec2(4.), max(r.zw - 4., vec2(4.)))) / uSize;
+  vec2 e = (texture2D(uFlow, vec2(at.x, at.y * .5 + part)).rg * 255. - 128.) / 126.;
+  return sign(e) * e * e * uMost;
+}
+vec2 here() {
+  // reaching for the ball, he leans, stretches or crouches a little over feet
+  // that stay where they are
+  vec2 q = vM - vec2(uLean, uRise) * smoothstep(.05, .95, vM.y);
+  return vec2(q.x * uFlip, q.y);
+}
+// from metres round the feet to a place on the sheet, looking for the point
+// that will have come here; then 1 inside the picture, and how sure that is
+vec4 spot(vec4 r, vec2 o, float k, float part) {
+  vec2 q = here();
+  vec2 p0 = o + vec2(q.x, -q.y) * uPpm;
+  vec2 p = p0;
+  float sure = 1.;
+  if (k > .01) {
+    vec2 f = vec2(0.);
+    for (int i = 0; i < 4; i++) { p = p0 - k * f; f = flow(r, p, part); }
+    sure = 1. - smoothstep(.02, .06, length(p + k * f - p0) / uPpm);
+  }
   float in_ = step(0., p.x) * step(p.x, r.z) * step(0., p.y) * step(p.y, r.w);
-  return vec3(r.xy + clamp(p, vec2(.5), r.zw - .5), in_);
+  return vec4(r.xy + clamp(p, vec2(.5), r.zw - .5), in_, sure);
 }`;
 const BODY = {
   vertexShader: `${SHAPE}
@@ -168,8 +227,11 @@ void main() {
 }`,
   fragmentShader: `${PICK}
 uniform sampler2D uWhat; uniform vec3 uPal[32]; uniform vec3 uSun, uSky; uniform float uFade;
+uniform vec4 uBat, uBatA, uBatB; uniform float uSwings;
 #include <fog_pars_fragment>
-vec4 one(vec3 s) {
+// the colour at a place on the sheet; bat and hand: how much of it is that
+vec4 one(vec3 s, out float bat, out float hand) {
+  bat = 0.; hand = 0.;
   vec4 L = texture2D(uLight, s.xy / uSize);
   float a = L.a * s.z;
   if (a < .012) return vec4(0.);
@@ -184,6 +246,8 @@ vec4 one(vec3 s) {
     int part = id & 15;
     base += w * mix(uPal[part], uPal[part + 16], float(id >> 4) / 15.);
     if (part == 0) skin += w;
+    if (part > 12 && part < 15) bat += w;
+    if (part == 9) hand += w;
   }
   vec3 l = pow(L.rgb, vec3(2.2)) * 2.;
   float K = l.r, F = l.b;
@@ -192,9 +256,42 @@ vec4 one(vec3 s) {
   vec3 c = base * (key * uSun + F * uSky) + max(K - 1., 0.) * .32 * uSun;
   return vec4(c * a, a);
 }
+// the bat of one picture, turned to where it is between the two
+vec4 blade(vec4 was, vec4 r, vec2 o) {
+  vec2 m = here() - uBat.xy;
+  vec2 x = uBat.zw - uBat.xy, y = was.zw - was.xy;
+  float l = max(length(x), .02);
+  vec2 ux = x / l, uy = y / max(length(y), .02);
+  float s = dot(m, ux) / l, a = dot(m, vec2(-ux.y, ux.x));
+  if (s < -.06 || s > 1.08 || abs(a) > .12) return vec4(0.);
+  vec2 q = was.xy + y * s + vec2(-uy.y, uy.x) * a;
+  vec2 p = o + vec2(q.x, -q.y) * uPpm;
+  if (p.x < 0. || p.y < 0. || p.x > r.z || p.y > r.w) return vec4(0.);
+  float bat, hand;
+  vec4 c = one(vec3(r.xy + clamp(p, vec2(.5), r.zw - .5), 1.), bat, hand);
+  return c * smoothstep(.25, .6, bat);
+}
 void main() {
-  vec4 c = one(spot(uR0, uO0));
-  if (uMix > .004) c = mix(c, one(spot(uR1, uO1)), uMix);
+  float ba, bb, ha, hb;
+  // each is bent all the way, and one gives way to the other round the middle
+  float e = smoothstep(.2, .8, uMix);
+  vec4 sa = spot(uR0, uO0, uMix, 0.);
+  vec4 c = one(sa.xyz, ba, ha);
+  if (uMix > .01) {
+    vec4 sb = spot(uR1, uO1, 1. - uMix, .5);
+    vec4 d = one(sb.xyz, bb, hb);
+    // what the bat hides in one picture is taken from the other
+    float wa = (1. - e) * sa.w, wb = e * sb.w;
+    if (uSwings > .5) { wa *= 1.001 - ba; wb *= 1.001 - bb; }
+    float w = wa + wb;
+    c = w > .002 ? (c * wa + d * wb) / w : (uSwings > .5 ? vec4(0.) : mix(c, d, e));
+    if (uSwings > .5) {
+      float hands = w > .002 ? (ha * wa + hb * wb) / w * c.a : 0.;
+      vec4 b = mix(blade(uBatA, uR0, uO0), blade(uBatB, uR1, uO1), e);
+      vec4 over = b + c * (1. - b.a);
+      c = mix(over, c + b * (1. - c.a), smoothstep(.3, .7, hands));
+    }
+  }
   if (c.a < .02) discard;
   gl_FragColor = vec4(c.rgb / c.a, c.a * uFade);
   #include <tonemapping_fragment>
@@ -219,13 +316,22 @@ void main() {
   fragmentShader: `${PICK}
 uniform float uDark;
 void main() {
-  vec3 s = spot(uR0, uO0);
+  vec3 s = spot(uR0, uO0, uMix, 0.).xyz;
   float lod = clamp(1.2 + vM.y * 1.1, 1., 3.2);
   float a = textureLod(uLight, s.xy / uSize, lod).a * s.z;
   float edge = smoothstep(-.03, .05, vM.y);
   gl_FragColor = vec4(0., .004, .012, a * uDark * edge * mix(1., .72, clamp(vM.y * .5, 0., 1.)));
 }`,
 };
+/** A stick between two places: its near end goes straight, the rest turns. */
+function turned(p, q, k) {
+  const [ax, ay, bx, by] = [p[2] - p[0], p[3] - p[1], q[2] - q[0], q[3] - q[1]];
+  const a = Math.atan2(ay, ax);
+  const b = a + Math.atan2(ax * by - ay * bx, ax * bx + ay * by) * k;
+  const l = Math.hypot(ax, ay) * (1 - k) + Math.hypot(bx, by) * k;
+  const [x, y] = [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k];
+  return [x, y, x + Math.cos(b) * l, y + Math.sin(b) * l];
+}
 const QUAD = new THREE.PlaneGeometry(1, 1);
 
 /** Light for the sprites, shared by all of them. */
@@ -242,7 +348,7 @@ export class Figure {
       ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
       uBox: { value: new THREE.Vector4() }, uAt: { value: new THREE.Vector3() }, uScale: { value: 1 }, uNear: { value: 0.35 },
       uLight: { value: null }, uWhat: { value: null }, uR0: { value: new THREE.Vector4() }, uR1: { value: new THREE.Vector4() }, uO0: { value: new THREE.Vector2() }, uO1: { value: new THREE.Vector2() },
-      uSize: { value: new THREE.Vector2(1, 1) }, uPpm: { value: 1 }, uMix: { value: 0 }, uFlip: { value: 1 }, uPal: { value: colours }, uFade: { value: 1 }, uSide: { value: 1 }, ...light,
+      uSize: { value: new THREE.Vector2(1, 1) }, uPpm: { value: 1 }, uMix: { value: 0 }, uFlip: { value: 1 }, uFlow: { value: null }, uMost: { value: 1 }, uLean: { value: 0 }, uRise: { value: 0 }, uBat: { value: new THREE.Vector4() }, uBatA: { value: new THREE.Vector4() }, uBatB: { value: new THREE.Vector4() }, uSwings: { value: 0 }, uPal: { value: colours }, uFade: { value: 1 }, uSide: { value: 1 }, ...light,
     });
     this.body = new THREE.Mesh(QUAD, new THREE.ShaderMaterial({ ...BODY, uniforms: u, transparent: true, fog: true }));
     this.shade = shadow ? new THREE.Mesh(QUAD, new THREE.ShaderMaterial({ ...SHADE, uniforms: u, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 })) : null;
@@ -262,7 +368,7 @@ export class Figure {
    * @param {string} name  a key of NOTES   @param t  seconds (or, for loops, seconds round)
    * @returns false if its sheet has not arrived
    */
-  show(name, t, { flip = 1, fade = 1, blend = true } = {}) {
+  show(name, t, { flip = 1, fade = 1, lean = 0, rise = 0 } = {}) {
     const n = data[name];
     const s = n && this.library.want(n.sheet);
     if (!s?.ready || this.hidden) {
@@ -285,26 +391,35 @@ export class Figure {
       j = Math.min(T.length - 1, i + 1);
       k = j > i ? Math.min(1, Math.max(0, (t - T[i]) / (T[j] - T[i]))) : 0;
     }
-    if (!blend) k = k > 0.5 ? 1 : 0;
     const u = this.u;
     const [a, b] = [n.f[i], n.f[j]];
     u.uLight.value = s.light;
     u.uWhat.value = s.what;
+    u.uFlow.value = s.flow;
+    u.uMost.value = n.most;
+    u.uLean.value = lean;
+    u.uRise.value = rise;
     u.uSize.value.set(...n.size);
     u.uPpm.value = n.ppm;
     u.uR0.value.set(...a.slice(0, 4));
     u.uO0.value.set(a[4], a[5]);
     u.uR1.value.set(...b.slice(0, 4));
     u.uO1.value.set(b[4], b[5]);
-    // mostly one picture or the other: two at once is only for the change
-    const e = Math.min(1, Math.max(0, (k - 0.5) * 4 + 0.5));
-    u.uMix.value = e;
+    u.uMix.value = k;
+    u.uSwings.value = n.bat && k > 0.01 ? 1 : 0;
+    if (u.uSwings.value) {
+      const [p, q] = [n.bat[i], n.bat[j]];
+      u.uBatA.value.set(...p);
+      u.uBatB.value.set(...q);
+      u.uBat.value.set(...turned(p, q, k));
+    }
     u.uFlip.value = flip;
     u.uFade.value = fade;
     // a card that covers both, in metres round the feet
     let [x0, x1] = [Math.min(-a[4], -b[4]) / n.ppm, Math.max(a[2] - a[4], b[2] - b[4]) / n.ppm];
     if (flip < 0) [x0, x1] = [-x1, -x0];
-    u.uBox.value.set(x0, Math.min(a[5] - a[3], b[5] - b[3]) / n.ppm, x1, Math.max(a[5], b[5]) / n.ppm);
+    [x0, x1] = [x0 + Math.min(0, lean), x1 + Math.max(0, lean)];
+    u.uBox.value.set(x0, Math.min(a[5] - a[3], b[5] - b[3]) / n.ppm, x1, Math.max(a[5], b[5]) / n.ppm + Math.max(0, rise));
     u.uAt.value.set(...this.at);
     u.uScale.value = this.scale;
     this.body.position.set(...this.at); // for drawing the far ones first

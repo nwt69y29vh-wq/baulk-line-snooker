@@ -4,7 +4,7 @@
  * there, whether it sticks, the throw, the runs. The cameras can then be placed
  * by somebody who knows what is coming, as a good TV director nearly does.
  */
-import { BALL, CREASE, PITCH, STUMPS } from "../config.js";
+import { BALL, BOARDS, CREASE, PITCH, STUMPS } from "../config.js";
 import { trace } from "../physics/ball.js";
 import { RAD, clamp, mix } from "../core/vec.js";
 import { bowledAt } from "./batting.js";
@@ -59,7 +59,7 @@ export function setField(names, { side, ground, bowler, keeperBack }) {
     return { name, x: dx * d, z: CREASE + dz * d, close: d < 18 };
   });
   men.push({ name: "keeper", x: side * (bowler.spin ? 0.14 : 0.45), z: PITCH.half + keeperBack, close: true, keeper: true });
-  men.push({ name: "bowler", x: bowler.left ? -0.95 : 0.95, z: -CREASE + 2.5, close: true, bowler: true });
+  men.push({ name: "bowler", x: bowler.left ? -0.9 : 0.9, z: -CREASE + (bowler.spin ? 1.5 : 2.6), close: true, bowler: true });
   return men;
 }
 
@@ -100,9 +100,18 @@ export function field({ after, t, men, side, env, ground, level, luck, running, 
     if (beyond.t === null) return false;
     // on into the crowd, or against the boards
     const h = stand(b.p[0], b.p[2]);
-    return (h > 0 && b.p[1] < h + 0.4) || time > beyond.t + 3.2 || (beyond.bounced && time > beyond.t + 0.8);
+    return (h > 0 && b.p[1] < h + 0.4) || time > beyond.t + 3.2 || (beyond.bounced && time > beyond.t + 1.7);
   };
-  const coarse = { dt: 1 / 240, every: 1 / 60 };
+  /** The advertising boards give it back, a little. */
+  const wall = (b) => {
+    if (beyond.t === null || b.p[1] > BOARDS.high) return;
+    const r = Math.hypot(b.p[0], b.p[2]);
+    const [x, z] = [b.p[0] / r, b.p[2] / r];
+    const out = b.v[0] * x + b.v[2] * z;
+    if (out <= 0 || r < rope(ground, b.p[0], b.p[2]) + BOARDS.out - BALL.r) return;
+    b.v = [(b.v[0] - x * out * 1.32) * 0.8, b.v[1] * 0.6 + (out > 3 ? 0.5 : 0), (b.v[2] - z * out * 1.32) * 0.8];
+  };
+  const coarse = { dt: 1 / 240, every: 1 / 60, wall };
   let track = trace(after, env, { t0: t, time: 15, luck, stop: watch(), ...coarse });
   const events = [];
   const result = { runs: 0, how: null, by: null, boundary: 0, caught: false, dropped: false, fielded: null };
@@ -131,6 +140,8 @@ export function field({ after, t, men, side, env, ground, level, luck, running, 
     if (air) {
       const easy = level.catch * (man.keeper ? 1.04 : 1);
       chance = easy - clamp(need / 2.2) * 0.42 - ramp01(pace, 24, 42) * 0.16 - (quick < 0.75 && !man.keeper ? (0.75 - quick) * 0.75 : 0) - (p[1] < 0.25 ? 0.12 : 0) - (p[1] > 2.2 ? 0.1 : 0);
+      // He is still falling away from his own follow-through.
+      if (man.bowler) chance -= 0.18 + ramp01(pace, 14, 28) * 0.3;
       if (quick < 0.28) chance -= 0.25;
     } else chance = 0.985 - clamp((need - 0.7) / 1.5) * 0.4 - ramp01(pace, 20, 38) * 0.1 - (quick < 0.7 ? (0.7 - quick) * 0.7 : 0) - env.damp * 0.03;
     grab.dive = need > 1.0;
@@ -180,7 +191,9 @@ export function field({ after, t, men, side, env, ground, level, luck, running, 
   result.by = man.name;
   result.t = time;
   result.fielded = p;
-  moves.set(man, { t0: t + 0.25, t1: Math.max(t + 0.3, time - (grab.dive ? 0.24 : 0.05)), to: stopShort(man, p, grab), then: air ? "catch" : grab.dive ? "dive" : "gather", at: time, ball: p, dive: grab.dive });
+  // The less time there is, the sooner he has to be off.
+  const off = Math.min(0.25, (time - t) * 0.22);
+  moves.set(man, { t0: t + off, t1: Math.max(t + off + 0.05, time - (grab.dive ? Math.min(0.24, (time - t) * 0.3) : 0.03)), to: stopShort(man, p, grab), then: air ? "catch" : grab.dive ? "dive" : "gather", at: time, ball: p, dive: grab.dive });
   if (time < track.end) track.cut(time);
   if (air) {
     result.caught = true;
@@ -233,7 +246,7 @@ function firstTo(track, men, out, from, t0, speed, until, side) {
   let best = null;
   for (const man of men) {
     if (out.has(man)) continue;
-    const react = man.keeper ? 0.16 : man.close ? 0.2 : man.bowler ? 0.34 : 0.3;
+    const react = man.keeper ? 0.16 : man.close ? 0.2 : man.bowler ? 0.42 : 0.3;
     const run = man.bowler ? speed * 0.8 : speed;
     let hold = null;
     for (let i = 0; i < track.t.length; i++) {
@@ -247,14 +260,14 @@ function firstTo(track, men, out, from, t0, speed, until, side) {
       const d = Math.hypot(p[0] - man.x, p[2] - man.z);
       const can = covered(time - t0 - react, run);
       const need = d - can;
-      const stretch = man.keeper ? 2.0 : time - t0 < 0.55 ? 1.5 : 2.1;
+      const stretch = man.keeper ? 2.0 : man.bowler ? 1.1 : time - t0 < 0.55 ? 1.5 : 2.1;
       const air = track.bounces.every((b) => b.t > time) && track.rolls > time;
       if (need > stretch || (p[1] > 2.3 && need > 0.8)) continue;
       const c = { man, time, p: p.slice(), need: Math.max(0, need), air };
       if (air) {
         // Under a high ball: wait for it at chest height if there is time.
         const falling = track.v[i][1] < 0;
-        const fit = need <= 0.05 && falling && p[1] < 1.7 ? 2 : need <= 0.4 ? 1 : 0;
+        const fit = need <= 0.05 && falling && p[1] < 1.7 ? 2 : need <= 0.4 ? 1 : p[1] < 0.95 ? 0.5 : 0; // a dive takes it low
         if (!hold || fit > hold.fit) hold = { ...c, fit };
         if (fit === 2 || p[1] < 0.5) break;
         // a flat, fast one is taken when it comes

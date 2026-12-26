@@ -15,7 +15,7 @@ import { TEAMS } from "./game/teams.js";
 import { ballAt, rule } from "./game/umpire.js";
 import { call, tell } from "./game/words.js";
 import { environment } from "./physics/ball.js";
-import { aim, cut, mainView } from "./render/director.js";
+import { aim, clockOf, cut, mainView } from "./render/director.js";
 import { Stage } from "./render/stage.js";
 import * as sound from "./audio/sound.js";
 import { Swipe } from "./ui/input.js";
@@ -209,6 +209,7 @@ class Game {
     // In a duel the ground stays; only the sides change.
     const ground = m.mode === "duel" ? { ...o, home: o.home === "team" ? o.team : o.home === "opponent" ? o.opponent : o.home } : o;
     this.stage.build({ o: ground, batting: m.batting, bowling: m.bowlingSide, side: this.side });
+    this.pair();
     this.stage.cast.assemble();
     this.stage.shout(null);
     this.stage.field.wickets.forEach((w) => w.reset());
@@ -268,6 +269,11 @@ class Game {
     this.stage.cast.setBowler(b, this.bowlerKey);
     this.setMen();
   }
+  /** Put the two batters at their ends. */
+  pair() {
+    const i = this.match.now;
+    this.stage.cast.setPair(i.pair[i.on].who, i.pair[1 - i.on].who);
+  }
   /** Where the side stands: their captain looks at the score. */
   setMen() {
     const m = this.match;
@@ -278,7 +284,7 @@ class Game {
       const rate = m.now.legal ? (m.now.runs / m.now.legal) * 6 : 0;
       style = hit >= 2 || rate > 11 ? "defend" : m.now.legal < 6 && rate < 7 && !hit ? (this.bowler.spin ? "balanced" : m.o.pitch === "green" ? "attack" : "balanced") : "balanced";
     }
-    const back = this.bowler.spin ? 1.4 : this.bowler.kmh[1] > 130 ? 14.5 : 10.5;
+    const back = this.bowler.spin ? 1.4 : this.bowler.kmh[1] > 130 ? 13 : 10;
     this.men = setField(FIELDS[this.bowler.kind][style], { side: this.side, ground: this.stage.ground, bowler: this.bowler, keeperBack: back });
     this.stage.cast.setMen(this.men);
     this.ui.map(this.men, this.stage.ground);
@@ -311,6 +317,7 @@ class Game {
     const ask = m.mode === "practice" ? { length: practice.length, line: practice.line, kind: practice.kind } : {};
     this.delivery = deliver({ bowler: this.bowler, level: this.level, pitchKey: m.o.pitch, env: this.env, left: this.side < 0, history: m.history, ask, old: m.over }, this.seed);
     this.stage.cast.begin(this.delivery);
+    this.stage.cast.age(m.now.legal / 6);
     this.stage.field.wickets.forEach((w) => w.reset());
     this.play = null;
     this.stroke = null;
@@ -460,6 +467,7 @@ class Game {
     this.ctx = { play, side: this.side, ground: stage.ground, style: settings.camera, replays: settings.replays, luck: this.luck, cast: stage.cast };
     this.list = cut(this.ctx);
     this.phase = "tv";
+    this.ui.hide("tools");
     this.at = -1;
     this.reached = this.t;
     this.words = tell(play);
@@ -475,10 +483,10 @@ class Game {
     if (!s) return this.settle();
     this.s = s;
     this.el = 0;
+    this.t = clockOf(s, 0); // or the cut would show the new camera at the old moment
     if (this.at === 1) this.ui.live(false);
     if (s.wipe) this.ui.wipe();
     this.ui.tag(s.label || "");
-    if (s.book) this.book();
     if (s.track) {
       this.ui.hide("third");
       this.trace(this.play);
@@ -531,6 +539,8 @@ class Game {
       this.ui.hint(`End of the over: ${last} run${last === 1 ? "" : "s"}. ${this.bowler.name} to bowl`, 2600);
     } else if (r.landmark) this.ui.hint(`${r.landmark} up!`, 2200);
     this.idle = 0;
+    if (this.s?.replay) this.ui.wipe();
+    this.pair();
     this.prepare();
     this.ready();
   }
@@ -743,19 +753,19 @@ class Game {
       }
     } else if (this.phase === "tv") {
       const s = this.s;
-      const len = (s.t1 - s.t0) / s.rate + (s.hold || 0);
       this.el += dt;
-      this.t = Math.min(s.t1, s.t0 + this.el * s.rate);
+      this.t = clockOf(s, this.el);
       if (!s.replay) this.fire();
+      if (s.book && this.t >= s.book) this.book();
       if (s.track) {
         const p = ramp(this.t, s.t0, s.t1);
         const n = this.done.geometry.index.count;
         this.done.geometry.setDrawRange(0, Math.floor((n * p) / 60) * 60);
-        const q = clamp((this.el - (s.t1 - s.t0) / s.rate) / 0.4);
+        const q = clamp((this.el - s.len + s.hold) / 0.4);
         this.todo.geometry.setDrawRange(0, Math.floor((this.todo.geometry.index.count * q) / 60) * 60);
         if (q > 0 && $("lbw").hidden) this.ui.lbw(this.play.lbw);
       }
-      if (this.el >= len) {
+      if (this.el >= s.len) {
         if (s.track) this.ui.hide("lbw");
         this.nextShot();
       }
@@ -770,21 +780,15 @@ class Game {
     const { cast } = stage;
     let v;
     const tv = this.phase === "tv";
-    const main = !tv || ["bat", "face", "crease", "stumps"].includes(this.s.cam);
-    const arrive = this.phase === "intro" && this.clock < 2.7;
-    if (arrive) {
+    if (this.phase === "intro" && this.clock < 2.7) {
       const a = 2.5 + this.clock * 0.16;
       v = { pos: [Math.sin(a) * 58, 26 - this.clock * 3, Math.cos(a) * 62], look: [0, 1, 0], fov: 42 };
-    } else if (tv) {
-      const s = this.s;
-      v = aim(this.ctx, s, this.t, clamp(this.el / ((s.t1 - s.t0) / s.rate + (s.hold || 0))));
-    } else v = mainView(this.side);
-    // The umpire at the bowler's end would stand between us and the batter, as
-    // he never quite does on television.
-    cast.without(...(main && !arrive ? [cast.umpires[0]] : tv && ["umpire", "line", "man", "bowler"].includes(this.s.cam) ? cast.between(v.pos, v.look) : []));
+    } else v = tv ? aim(this.s, this.el) : mainView();
+    // Whoever would stand in front of a close shot steps out of it.
+    cast.without(...(tv && !["main", "far", "chase", "sky", "rope", "over"].includes(this.s.cam) ? cast.between(v) : []), ...(tv && this.s.cam === "face" ? [cast.keeper] : []));
     stage.look3(v);
     const t = this.phase === "intro" ? -9 : this.t;
-    cast.show({ t, play: tv ? this.play : null, stroke: this.stroke, back: this.back, idle: this.idle, leave: this.left, again: tv && !!this.s.replay, camera: stage.camera, pixels: stage.pixels, cheer: tv && this.news?.landmark && this.at === this.list.length - 1 ? 1 : 0 });
+    cast.show({ t, play: tv ? this.play : null, stroke: this.stroke, back: this.back, idle: this.idle, leave: this.left, again: tv && !!this.s.replay, square: tv && this.s.cam === "square", rate: tv ? this.s.rate : 1, camera: stage.camera, pixels: stage.pixels, cheer: tv && this.news?.landmark && this.at === this.list.length - 1 ? 1 : 0 });
     cast.ball.visible = this.phase !== "intro";
     for (const w of stage.field.wickets) w.pose(t);
     const far = v.look[2] < 0 ? -PITCH.half : PITCH.half;

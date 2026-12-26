@@ -45,9 +45,10 @@ export function between(a, b, k) {
 const FINISH = {
   drive: (c) => ({ o: [mix(0.3, c[0] + 0.28, 0.6) + 0.2, 1.52, c[2] * 0.5 + 0.42], d: [0.2, 0.95, -0.22], n: [0.35, 0.2, 0.9] }),
   slog: (c) => ({ o: [0.52, 1.6, c[2] * 0.4 + 0.12], d: [0.35, 0.3, -0.9], n: [0.8, 0.5, 0.3] }),
-  punch: (c) => ({ o: [c[0] + 0.42, 1.44, c[2] + 0.1], d: [-0.12, 0.7, 0.7], n: [0.1, 0.7, -0.7] }),
+  punch: (c) => ({ o: [c[0] + 0.36, 1.3, c[2] + 0.2], d: [-0.22, 0.45, 0.86], n: [0.1, 0.86, -0.45] }),
   flick: (c) => ({ o: [mix(0.3, c[0] + 0.28, 0.6) + 0.24, 1.34, c[2] * 0.5 + 0.34], d: [0.55, 0.62, 0.45], n: [0.6, -0.7, 0.2] }),
   cut: (c) => ({ o: [c[0] + 0.62, 1.42, 0.16], d: [0.35, 0.72, 0.6], n: [0.5, -0.65, 0.5] }),
+  late: (c) => ({ o: [c[0] + 0.42, 0.98, c[2] + 0.24], d: [-0.5, 0.05, -0.86], n: [-0.55, 0.75, 0.36] }),
   pull: (c) => ({ o: [c[0] + 0.88, 1.5, -0.08], d: [0.5, 0.42, -0.76], n: [0.4, 0.62, 0.66] }),
   sweep: (c) => ({ o: [0.6, 1.08, 0.52], d: [0.6, 0.5, -0.62], n: [0.3, 0.6, 0.7] }),
   reverse: (c) => ({ o: [-0.12, 0.98, c[2] * 0.6 + 0.1], d: [-0.8, 0.35, -0.4], n: [-0.3, 0.4, 0.8] }),
@@ -60,6 +61,7 @@ export const LIE = {
   punch: (c) => [-0.12 - 0.35 * clamp(-c[0], 0, 0.8), -1, 0],
   flick: () => [-0.1, -1, 0.05],
   cut: (c) => [-1, -0.22 + 0.35 * (c[1] - 1), 0.12],
+  late: () => [-0.72, -0.42, -0.55],
   pull: (c) => [-0.55, -0.18 + 0.4 * (c[1] - 1.1), 0.9],
   sweep: () => [-0.62, -0.42, 0.75],
   reverse: () => [0.3, -0.42, 0.95],
@@ -72,13 +74,14 @@ const CHEST = {
   punch: (c) => [c[0] + 0.32, 1.34, -0.4],
   flick: (c) => [mix(0.3, c[0] + 0.24, 0.6), 1.28, c[2] * 0.45],
   cut: (c) => [c[0] + 0.74, 1.26, -0.3],
+  late: (c) => [c[0] + 0.62, 1.2, -0.22],
   pull: (c) => [c[0] + 0.46, 1.34, -0.16],
   sweep: (c) => [mix(0.3, c[0] + 0.24, 0.5), 0.92, 0.3],
   reverse: (c) => [mix(0.3, c[0] + 0.24, 0.5), 0.92, 0.3],
   scoop: (c) => [c[0] + 0.3, 1.0, 0.3],
 };
 /** How far back the bat goes, and through, radians. */
-const ARC = { drive: [2.35, 2.5], slog: [2.5, 2.9], punch: [2.0, 1.5], flick: [2.1, 2.0], cut: [2.0, 1.7], pull: [2.2, 2.3], sweep: [2.1, 1.9], reverse: [1.9, 1.5], scoop: [1.2, 1.4] };
+const ARC = { drive: [2.35, 2.5], slog: [2.5, 2.9], punch: [2.0, 0.95], flick: [2.1, 2.0], cut: [2.0, 1.7], late: [1.0, 0.8], pull: [2.2, 2.3], sweep: [2.1, 1.9], reverse: [1.9, 1.5], scoop: [1.2, 1.4] };
 
 /**
  * A swing as a function of time, in the batter's frame.
@@ -130,13 +133,33 @@ function sight(track, delivery, now, side) {
   const len = delivery.pitched && !delivery.full ? delivery.pitched.from : delivery.pitched ? Math.max(-1, delivery.pitched.from) : -2;
   return { whenZ, len, at: (z) => flipP(track.at(whenZ(z)), side) };
 }
+/**
+ * Where along the ball's path to meet it: near the shot's favourite height, and
+ * as close as can be to one of the ways the stroke has been drawn. Best first.
+ */
+function meetings(names, shot, ballAt, up = false) {
+  const across = shot.bat === "h";
+  return names.map((name) => {
+    const w = STROKES[name].c;
+    let best = null;
+    for (let i = 0; i <= 16; i++) {
+      const z = mix(Math.min(shot.z[0], w[2] - 0.25), Math.max(shot.z[1], w[2] + 0.25), i / 16);
+      const p = ballAt(z);
+      const cost = Math.abs(p[1] - w[1]) * (across ? 1.6 : 1.1) + 0.16 * Math.abs(z - w[2]) + (p[1] < 0.07 ? 0.3 : 0) + (up && !STROKES[name].up ? 0.09 : 0);
+      if (!best || cost < best.cost) best = { cost, z, p, name };
+    }
+    return best;
+  }).sort((a, b) => a.cost - b.cost);
+}
 /** Every drawn stroke that some swipe could bring out for this ball. */
 export function strokesFor({ delivery, side, foot = null }) {
   const s = sight(delivery.track, delivery, 0, side);
   const out = new Set();
   for (let az = -180; az < 180; az += 15) for (const power of [0.08, 0.5, 0.95]) for (const up of power > 0.6 ? [true, false] : [false]) {
     const c = choose({ az, power, up, len: s.len, off: (z) => -s.at(z)[0], height: (z) => s.at(z)[1], spin: delivery.plan.bowler.spin, foot });
-    for (const n of drawingsOf(c.shot.id, c.az, up && (c.shot.loft || 0) > 0)) out.add(n);
+    // the one that fits, and the next in case the ball does something
+    const [a, b] = meetings(drawingsOf(c.shot.id, c.az, up && (c.shot.loft || 0) > 0), c.shot, s.at, up);
+    for (const m of [a, b]) if (m && m.cost < a.cost + 0.14) out.add(m.name), STROKES[m.name].then && out.add(STROKES[m.name].then);
   }
   return [...out];
 }
@@ -168,24 +191,12 @@ export function play(q) {
   const up = q.up ?? q.power > LOFT_FROM;
   const { shot, az, control } = choose({ az: q.az, power: q.power, up, len: len_, off: (z) => -ballAt(z)[0], height: (z) => ballAt(z)[1], spin: delivery.plan.bowler.spin, foot });
 
-  // Where along the ball's path to meet it: near the shot's favourite height,
-  // and as close as can be to one of the ways the stroke has been drawn.
-  let best = null;
-  for (const name of drawingsOf(shot.id, az, up && (shot.loft || 0) > 0)) {
-    const w = STROKES[name].c;
-    const cross_ = shot.bat === "h";
-    for (let i = 0; i <= 16; i++) {
-      const z = mix(Math.min(shot.z[0], w[2] - 0.3), Math.max(shot.z[1], w[2] + 0.3), i / 16);
-      const p = ballAt(z);
-      const cost = Math.abs(p[1] - w[1]) * (cross_ ? 1.6 : 0.8) + 0.16 * Math.abs(z - w[2]) + (p[1] < 0.07 ? 0.3 : 0);
-      if (!best || cost < best.cost) best = { cost, z, p, name };
-    }
-  }
+  const best = meetings(drawingsOf(shot.id, az, up && (shot.loft || 0) > 0), shot, ballAt, up)[0];
   const tc = whenZ(best.z);
 
   // How far a batter can get to the side of the ball.
   const c = best.p.slice();
-  const reach = shot.bat === "v" ? [-0.92, 0.62] : shot.body === "cut" ? [-1.32, 0.05] : [-0.75, 0.8];
+  const reach = shot.bat === "v" ? [-0.92, 0.62] : shot.body === "cut" || shot.body === "late" ? [-1.32, 0.05] : [-0.75, 0.8];
   const stretch = Math.max(0, reach[0] - c[0], c[0] - reach[1]);
   c[0] = clamp(c[0], reach[0], reach[1]);
   c[1] = clamp(c[1], 0.06, 1.95);
@@ -225,9 +236,14 @@ export function play(q) {
   const drift = sub(flipP(real.at(tc), side), flipP(guess.at(tc), side));
   const w = cross(d, n);
   const shift0 = add(mul(add(mul(w, dot(drift, w)), d, dot(drift, d)), follow), add(mul(w, off[0]), d, off[1]));
+  // A shot that does not suit the height of the ball is not made to: beyond
+  // what knees and arms can make up, the bat is over it or under it.
+  const high = c[1] - STROKES[best.name].c[1];
+  const give = shot.bat === "v" ? [-0.13, 0.2] : [-0.13, 0.13];
+  shift0[1] -= high - clamp(high, ...give);
   const shift = (t) => mul(shift0, ramp(t, t0, hit) * (1 - ramp(t, hit + 0.1, hit + 0.4)));
 
-  const swing = swingOf({ c, d, n, speed, body: shot.body, t0, hit, soft: shot.soft && shot.body !== "cut", shift });
+  const swing = swingOf({ c, d, n, speed, body: shot.body, t0, hit, soft: shot.soft && shot.body !== "late", shift });
   const out = {
     shot, drawing: best.name, az, control, lofted, power: p, speed, side, now, tc, hit, early, swing, c, stretch, aim,
     batAt: (t) => batToWorld(swing.at(t), side),

@@ -28,6 +28,8 @@ Needs Node 18 or later, nothing to install.
 `physics.test.mjs` compares the ball and bat with numbers measured in real
 cricket. `rules.test.mjs` covers scoring, results, umpiring, shot selection, and
 bowls and hits a ball in every mix of pitch, weather and outfield.
+`cameras.test.mjs` plays 420 balls and measures every camera shot: the same frame
+for every delivery, the ball always in the picture, nothing that jerks.
 `files.test.mjs` checks the offline list and that every menu option exists in
 the game.
 
@@ -71,12 +73,22 @@ the game.
 
 Metres, kilograms, seconds. Nothing is scripted.
 
+- **Size.** The ball is 7.2 cm across, everywhere and always. It is drawn at that
+  size against the bat, the stumps and the men, from every camera; only where
+  that would be under a dot on the glass is it kept to a dot. What helps the eye
+  is what helps it on television: the smear of the shutter, and a drawn line for
+  the flight of a ball in the air.
 - **Air.** Drag that eases as a fast ball's wake turns turbulent, the Magnus
   force from spin, and a side force from a held seam that works best near
-  70 mph. Humid and cloudy air strengthens it; wind acts on all of it.
-- **Pitch.** An impulse with friction. Hardness, grip, give, seam movement and
-  unevenness come from the pitch chosen. A quick bowler's good length reaches
-  the top of the stumps; an off-break turns three to seven degrees when dry.
+  70 mph. Humid and cloudy air strengthens it; wind acts on all of it. A new ball
+  swings most, reverse swing needs pace, and a spinner's ball drifts against the
+  turn before it bites.
+- **Pitch.** An impulse with friction and a little spring sideways. On soft ground
+  the ball digs a dent and has to climb out of it. A ball let go at 143 km/h
+  reaches a hard pitch at 135 and leaves it at 120; a good length reaches the top
+  of the stumps; an off-break turns three to seven degrees when dry.
+- **Grass.** It hops, then skids, then rolls, once friction has given it the spin
+  for that. Past the rope it runs on to the boards.
 - **Bat.** A solid blade of 1.2 kg swings on an arc. Where the ball meets it sets
   how much of the bat it feels and how lively the wood is, so the middle, toe,
   splice and edges all differ. A clean hit carries 70 to 100 m.
@@ -89,12 +101,12 @@ Metres, kilograms, seconds. Nothing is scripted.
   how far, how fast and how long he had.
 
 Difficulty changes the bowling, the fielding, how much timing error a batter can
-absorb, and how fast the clock runs while the ball is on its way: 60%, 75% or
+absorb, and how fast the clock runs while the ball is on its way: 72%, 85% or
 real time. It never changes the physics.
 
 ## The players
 
-Every player is a sequence of pictures, 1,200 in all, drawn beforehand with
+Every player is a sequence of pictures, nearly 2,000 in all, drawn beforehand with
 Blender's path tracer: skin, cloth, leather and willow under one sun and an open
 sky.
 
@@ -104,6 +116,10 @@ sky.
   finish settles over a braced front leg. Feet that are down do not slide.
   Running, walking and throwing are recordings of people, from the CMU motion
   capture library. Shirts and trousers are simulated as cloth on top.
+- **Every moment in between.** With each picture comes a small map of how each
+  point of it moves to the next. The game bends both pictures along that way until
+  they meet, and swings the bat along its true arc, so movement is continuous at
+  any frame rate and in slow motion, with no fading from one to the other.
 - **Colour and light.** A picture stores light, not colour: sun in red, sky in
   blue. A second sheet says what each point is made of. The game puts them
   together with a team's colours and the light of the hour, so one set of
@@ -111,8 +127,10 @@ sky.
   and night. Shadows are the figure's own outline laid along the ground.
 - **What you see is what is hit.** The simulation meets the ball where the
   drawn stroke does, or as near as the ball allows, and the pads it can strike
-  are the ones in the picture. The batter moves across to the line with his
-  stride.
+  are the ones in the picture. The common strokes are drawn for a low, a middling
+  and a high ball. The batter moves across while his feet are off the ground, and
+  leans, stretches or crouches for the rest; what that cannot make up, he misses
+  or mishits.
 - **Memory.** Only the strokes that this ball could call for are kept ready.
   The bowler walks back while they are fetched.
 
@@ -124,19 +142,22 @@ To change them (Node, and Python with bpy, numpy, scipy, pillow, OpenEXR):
     python tools/sprites/pack.py drawn jobs
     python tools/offline-list.py
 
-`tools/sprites/look.py` shows drawn frames in a kit. All of it takes about an
-hour on four cores.
+`tools/sprites/look.py` shows drawn frames in a kit. All of it takes about
+two hours on four cores.
 
 ## Television
 
 During the delivery there is one camera, high behind the bowler's arm on a long
-lens, and it does not move. After contact it pans with the ball, then the
-director cuts to others: from the far end, square, above, on the rope, on the
-fielder under the catch, the umpire, the crowd.
+lens, with the whole pitch in the picture. It is the same to the centimetre for
+every ball, and it does not move until the ball is hit. Then it goes with the
+ball. Ordinary balls are left to it. For a boundary or a catch one other angle
+finishes the story (on the rope, above, behind the ball, on the man underneath),
+then a signal or a face, then the stroke again from square of the wicket, slowly.
 
 The whole passage of play is worked out at the moment of contact and everything
-on the field is a function of time, so the director knows what is coming, and
-slow motion and replays cost nothing.
+on the field is a function of time, so every shot can be rehearsed: its path is
+worked out from end to end, smoothed both ways, and widened wherever the ball
+would have slipped out of it.
 
 ## Licences
 

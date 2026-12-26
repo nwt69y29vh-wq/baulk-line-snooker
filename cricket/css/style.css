@@ -22,12 +22,12 @@ b { font-weight: 800; }
 #ground, #swipe, #shade { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 #ground { touch-action: none; }
 #swipe, #shade { pointer-events: none; }
-#shade { background: linear-gradient(#0008, #0000 17%, #0000 80%, #0006); }
+#shade { background: linear-gradient(#0005, #0000 12%, #0000 86%, #0005); }
 
 /* ------------------------------------------------------------- scoreboard */
 #hud { position: absolute; inset: 0; pointer-events: none; }
 #hud button { pointer-events: auto; }
-#board { position: absolute; top: calc(var(--t) + 10px); left: 12px; right: 12px; height: 52px; display: flex; align-items: stretch; background: var(--plate); overflow: hidden; border-radius: 4px; box-shadow: 0 6px 22px #0005; }
+#board { position: absolute; bottom: calc(var(--b) + 10px); left: 12px; right: 12px; height: 52px; display: flex; align-items: stretch; background: var(--plate); overflow: hidden; border-radius: 4px; box-shadow: 0 6px 22px #0005; }
 #b-team { display: flex; align-items: center; gap: 8px; padding: 0 12px 0 10px; background: var(--team); color: var(--on); }
 #b-team img { width: 27px; height: 20px; border-radius: 2px; box-shadow: 0 0 0 1px #0003; }
 #b-code { font-size: 20px; font-weight: 800; font-stretch: 84%; }
@@ -39,8 +39,12 @@ b { font-weight: 800; }
 #b-side small { display: block; font-size: 13px; color: var(--soft); font-weight: 600; }
 #b-pause { width: 48px; border-left: 1px solid var(--line); display: grid; place-items: center; }
 #b-pause svg { width: 24px; stroke: var(--ink); stroke-width: 3.4; stroke-linecap: round; }
-#chase { position: absolute; top: calc(var(--t) + 62px); left: 12px; background: var(--trim); color: #10161b; padding: 3px 10px 4px; font-size: 14px; font-weight: 700; border-radius: 0 0 4px 4px; }
-#strip { position: absolute; bottom: calc(var(--b) + 16px); left: 14px; display: grid; gap: 7px; justify-items: start; }
+#info { position: absolute; bottom: calc(var(--b) + 62px); left: 12px; display: flex; font-size: 14px; font-weight: 700; border-radius: 4px 4px 0 0; overflow: hidden; }
+#chase { background: var(--trim); color: #10161b; padding: 3px 10px 4px; }
+#pair { background: #0e151ad9; color: #fff; padding: 3px 10px 4px; font-variant-numeric: tabular-nums; display: flex; gap: 12px; }
+#pair span { opacity: .72; }
+#pair small { font-size: 12px; font-weight: 600; opacity: .8; }
+#strip { position: absolute; top: calc(var(--t) + 14px); left: 14px; display: grid; gap: 7px; justify-items: start; }
 #over { display: flex; gap: 5px; }
 #over i { font: 800 13px/24px Archivo, sans-serif; min-width: 24px; height: 24px; padding: 0 5px; text-align: center; border-radius: 12px; background: #fffc; color: var(--ink); }
 #over i.none { background: #0006; box-shadow: inset 0 0 0 1.5px #fff7; }
@@ -49,19 +53,19 @@ b { font-weight: 800; }
 #over i.out { background: var(--ball); color: #fff; }
 #cond { font-size: 13px; font-weight: 600; color: #fff; text-shadow: 0 1px 3px #000b, 0 0 8px #0008; display: flex; gap: 6px; align-items: center; }
 #cond svg { width: 15px; height: 15px; stroke: #fff; fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-#map { position: absolute; margin: 0; top: calc(var(--t) + 73px); right: 14px; width: 84px; transition: opacity .3s; }
+#map { position: absolute; margin: 0; top: calc(var(--t) + 12px); right: 12px; width: 72px; transition: opacity .3s; }
 #map svg { display: block; width: 100%; filter: drop-shadow(0 2px 6px #0006); }
 
-#ball-info { position: absolute; left: 12px; bottom: calc(var(--b) + 118px); background: var(--plate); display: flex; align-items: center; border-radius: 4px; overflow: hidden; box-shadow: 0 4px 16px #0004; animation: up .25s both; }
+#ball-info { position: absolute; left: 12px; bottom: calc(var(--b) + 130px); background: var(--plate); display: flex; align-items: center; border-radius: 4px; overflow: hidden; box-shadow: 0 4px 16px #0004; animation: up .25s both; }
 #ball-info b { background: var(--ink); color: #fff; padding: 7px 10px; font-size: 16px; font-variant-numeric: tabular-nums; }
 #ball-info span { padding: 0 12px; font-size: 14px; font-weight: 600; }
-#timing { position: absolute; left: 50%; top: 37%; transform: translateX(-50%); text-align: center; color: #fff; text-shadow: 0 2px 8px #000a; animation: up .18s both; }
+#timing { position: absolute; left: 50%; top: 47%; transform: translateX(-50%); text-align: center; color: #fff; text-shadow: 0 2px 8px #000a; animation: up .18s both; }
 #timing b { font-size: 24px; font-stretch: 112%; white-space: nowrap; }
 #timing i { display: block; position: relative; width: 150px; height: 6px; margin: 6px auto 0; border-radius: 3px; background: linear-gradient(90deg, #ffffff55 0 32%, #ffffffaa 32% 41%, #fff 41% 59%, #ffffffaa 59% 68%, #ffffff55 68%); box-shadow: 0 1px 6px #0007; }
 #timing u { position: absolute; top: -5px; width: 5px; height: 16px; margin-left: -2.5px; border-radius: 2px; background: var(--ball); box-shadow: 0 0 0 1.5px #fff; }
-#hint { position: absolute; left: 24px; right: 24px; bottom: calc(var(--b) + 166px); text-align: center; color: #fff; font-size: 17px; font-weight: 700; text-shadow: 0 1px 4px #000c, 0 0 14px #0009; text-wrap: balance; }
-#tools { position: absolute; left: 12px; right: 12px; bottom: calc(var(--b) + 14px); display: flex; gap: 8px; }
-#tools button { height: 48px; padding: 0 16px; border-radius: 24px; background: #0e151ab8; color: #fff; font-weight: 700; font-size: 15px; box-shadow: inset 0 0 0 1.5px #fff6; }
+#hint { position: absolute; left: 24px; right: 24px; bottom: calc(var(--b) + 176px); text-align: center; color: #fff; font-size: 17px; font-weight: 700; text-shadow: 0 1px 4px #000c, 0 0 14px #0009; text-wrap: balance; }
+#tools { position: absolute; left: 12px; right: 12px; bottom: calc(var(--b) + 74px); display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+#tools button { height: 48px; padding: 0 16px; white-space: nowrap; border-radius: 24px; background: #0e151ab8; color: #fff; font-weight: 700; font-size: 15px; box-shadow: inset 0 0 0 1.5px #fff6; }
 #tools button[aria-pressed=true], #tools button.on { background: var(--plate); color: var(--ink); box-shadow: none; }
 #t-leave, #t-next { margin-left: auto; }
 #t-next { background: var(--plate) !important; color: var(--ink) !important; }
@@ -74,12 +78,12 @@ b { font-weight: 800; }
 
 /* ------------------------------------------------------------- television */
 #tv { position: absolute; inset: 0; pointer-events: none; }
-#tag { position: absolute; top: calc(var(--t) + 74px); right: 14px; background: var(--ball); color: #fff; font-weight: 800; font-size: 14px; padding: 5px 11px; border-radius: 3px; }
-#third { position: absolute; left: 12px; right: 12px; bottom: calc(var(--b) + 56px); display: flex; align-items: stretch; background: var(--plate); border-radius: 4px; overflow: hidden; box-shadow: 0 6px 24px #0005; animation: slide .35s cubic-bezier(.2, .8, .2, 1) both; }
+#tag { position: absolute; top: calc(var(--t) + 14px); left: 14px; background: var(--ball); color: #fff; font-weight: 800; font-size: 14px; padding: 5px 11px; border-radius: 3px; }
+#third { position: absolute; left: 12px; right: 12px; bottom: calc(var(--b) + 70px); display: flex; align-items: stretch; background: var(--plate); border-radius: 4px; overflow: hidden; box-shadow: 0 6px 24px #0005; animation: slide .35s cubic-bezier(.2, .8, .2, 1) both; }
 #third b { background: var(--team); color: var(--on); padding: 11px 14px; font-size: 21px; font-weight: 900; flex: none; font-variant-numeric: tabular-nums; }
 #third span { padding: 8px 14px; font-size: 16px; font-weight: 600; align-self: center; line-height: 1.25; }
-#skip { position: absolute; right: 14px; bottom: calc(var(--b) + 20px); color: #fffd; font-size: 14px; font-weight: 600; text-shadow: 0 1px 4px #000a; }
-#lbw { position: absolute; left: 12px; right: 12px; bottom: calc(var(--b) + 56px); display: grid; gap: 4px; }
+#skip { position: absolute; right: 14px; top: calc(var(--t) + 18px); color: #fffd; font-size: 14px; font-weight: 600; text-shadow: 0 1px 4px #000a; }
+#lbw { position: absolute; left: 12px; right: 12px; bottom: calc(var(--b) + 74px); display: grid; gap: 4px; }
 #lbw div { display: flex; background: var(--plate); border-radius: 4px; overflow: hidden; animation: slide .3s both; }
 #lbw span { padding: 9px 13px; font-weight: 600; font-size: 15px; flex: 1; }
 #lbw b { padding: 9px 13px; min-width: 128px; text-align: center; color: #fff; font-size: 15px; background: #5b666f; }

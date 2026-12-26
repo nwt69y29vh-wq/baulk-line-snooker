@@ -1,7 +1,8 @@
 /** Checks the ball and bat against numbers measured in real cricket. */
 import assert from "node:assert/strict";
-import { BALL, BAT, OUTFIELDS, PITCHES, WEATHERS } from "../js/config.js";
-import { environment, trace } from "../js/physics/ball.js";
+import { BALL, BAT, LEVELS, OUTFIELDS, PITCHES, WEATHERS } from "../js/config.js";
+import { environment, reverseOf, swingOf, trace } from "../js/physics/ball.js";
+import { BOWLERS, deliver } from "../js/game/bowling.js";
 import { faceFor, meet, near, strike } from "../js/physics/bat.js";
 import { len, seeded, unit } from "../js/core/vec.js";
 
@@ -94,6 +95,31 @@ test("a swinging bat and a ball meet once, on the face", () => {
   assert.ok(m, "they meet");
   between(Math.abs(m.t - tc), 0, 0.003, "moment");
   between(m.hit.s, BAT.sweet - 0.04, BAT.sweet + 0.04, "place on the blade");
+});
+test("a good length ball at 140 km/h carries to a keeper standing back", () => {
+  const t = trace(ball({ v: [0, -3.9, 38.6], w: [-110, 0, 0] }), env(), { time: 1.2 });
+  between(t.at(t.when(10.06 + 13))[1], 0.35, 1.3, "height in the gloves");
+});
+test("an off-break drifts away from the batter before it turns in", () => {
+  const e = env({ pitch: "dry" });
+  let drift = 0, turn = 0;
+  for (let i = 0; i < 12; i++) {
+    const d = deliver({ bowler: BOWLERS.offspin, level: { ...LEVELS.hard, bad: 0 }, pitchKey: "dry", env: e, left: false, plan: { length: "good", line: "off", kind: "offbreak", kmh: 84, bowler: BOWLERS.offspin, left: false } }, 40 + i);
+    const [v, b] = [d.ball.v, d.track.bounces[0]];
+    drift += b.p[0] - (d.ball.p[0] + (v[0] / v[2]) * (b.p[2] - d.ball.p[2]));
+    turn += d.turn;
+  }
+  between(drift / 12, 0.08, 0.5, "drift, metres toward slip");
+  between(turn / 12, -9, -2, "turn, degrees");
+});
+test("reverse swing needs pace, ordinary swing fades with it", () => {
+  assert.ok(reverseOf(41) > reverseOf(33) && reverseOf(24) === 0);
+  assert.ok(swingOf(41) < swingOf(31) * 0.6);
+});
+test("a ball struck along the ground skids first, then rolls", () => {
+  const t = trace({ p: [0, 0.04, 8], v: [0, 0, -20], w: [0, 0, 0], swing: 0, rolling: true }, env(), { time: 12 });
+  const slip = (s) => Math.abs(t.vel(s)[2] - t.spin(s)[0] * BALL.r);
+  assert.ok(slip(0.1) > 10 && slip(1.0) > 0.5 && slip(3.4) < 0.1, `slip ${[0.1, 1, 3.4].map(slip)}`);
 });
 test("the same seed gives the same ball", () => {
   const go = () => trace(ball({ seam: 0.4 }), env({ pitch: "green" }), { time: 1, luck: seeded(5) }).last.p.join();

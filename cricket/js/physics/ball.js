@@ -1,10 +1,12 @@
 /**
  * ball.js: how a cricket ball flies, bounces and rolls. Nothing here is
  * scripted: a track comes out of gravity, drag, the Magnus force, the side
- * force on a tilted seam, wind, and impulses with friction where it lands.
+ * force on a tilted seam, wind, impulses with friction where it lands, and skid
+ * before roll on the grass.
  *
- * A ball is { p, v, w, swing, old }: place, velocity, spin (rad/s) and how the
+ * A ball is { p, v, w, swing, worn }: place, velocity, spin (rad/s) and how the
  * seam is held: swing > 0 moves it toward +x for a ball travelling toward +z.
+ * worn: one side is roughed up, so that it swings the other way at pace.
  */
 import { BALL, G, PITCH } from "../config.js";
 import { add, clamp, cross, dot, len, mix, mul, smooth, unit } from "../core/vec.js";
@@ -19,6 +21,8 @@ export const dragOf = (v) => mix(0.5, 0.4, smooth((v - 24) / 16));
 export const liftOf = (s) => s / (0.4 + 2.32 * s);
 /** A held seam swings best near 70 mph and fades above 85. */
 export const swingOf = (v) => 0.28 * smooth((v - 14) / 12) * (1 - 0.72 * smooth((v - 32) / 10));
+/** Reverse swing is the other way about: it needs pace. */
+export const reverseOf = (v) => 0.2 * smooth((v - 30) / 8);
 
 /** Acceleration of a ball in the air. */
 export function pull(b, v, env) {
@@ -38,7 +42,7 @@ export function pull(b, v, env) {
     out[2] += (wx[2] / ws) * l;
   }
   if (b.swing) {
-    const f = k * env.swing * b.swing * swingOf(s) * s * s;
+    const f = k * env.swing * b.swing * (b.worn ? reverseOf(s) : swingOf(s)) * s * s;
     // across the flight, level: up x v
     const h = Math.hypot(a[0], a[2]) || 1;
     out[0] += (a[2] / h) * f;
@@ -62,8 +66,9 @@ export function fly(b, dt, env) {
  * A knock against a surface. n points out of it, `vs` is how the surface moves
  * where they touch, `inv` one over its effective mass (0 for the ground).
  * Solid sphere: slip is stopped by an impulse of 2/7, or friction gives out.
+ * `bite` is what springs back sideways when the ball grips (0 none, 1 all).
  */
-export function knock(b, n, e, mu, vs = [0, 0, 0], inv = 0) {
+export function knock(b, n, e, mu, vs = [0, 0, 0], inv = 0, bite = 0) {
   const arm = mul(n, -R);
   const rel = add(b.v, vs, -1);
   const vn = dot(rel, n);
@@ -73,7 +78,7 @@ export function knock(b, n, e, mu, vs = [0, 0, 0], inv = 0) {
   const s = len(slip);
   let J = mul(n, Jn);
   if (s > 1e-6) {
-    const stop = s / (3.5 / M + inv);
+    const stop = ((1 + bite) * s) / (3.5 / M + inv);
     J = add(J, slip, -Math.min(stop, mu * Jn) / s);
   }
   b.v = add(b.v, J, 1 / M);
@@ -113,10 +118,14 @@ export function bounce(b, env, luck) {
     // Outfields are not billiard tables.
     n = unit([luck.bell() * 0.018, 1, luck.bell() * 0.018]);
   }
-  knock(b, n, clamp(e, 0.08, 0.8), mu);
-  // Soft ground gives way in front of the ball and holds it up.
+  // Soft ground gives: the ball digs in and has to climb out of its own dent,
+  // which holds it up and makes it sit up.
+  const dent = (strip ? s.soft * 0.13 : 0.03) * clamp(down / 7, 0, 1.4);
+  if (h > 1) n = unit([n[0] - (b.v[0] / h) * dent, 1, n[2] - (b.v[2] / h) * dent]);
+  knock(b, n, clamp(e, 0.08, 0.8), mu, [0, 0, 0], 0, strip ? 0.14 : 0);
   if (strip && s.soft) {
-    const lose = 1 - s.soft * 0.55;
+    // ...and some of the pace goes into the ground
+    const lose = 1 - s.soft * 0.24;
     b.v[0] *= lose;
     b.v[2] *= lose;
   }
@@ -125,11 +134,13 @@ export function bounce(b, env, luck) {
 }
 
 const EVERY = 1 / 100;
+/** Friction of a ball sliding over mown grass. */
+const SKID = 0.34;
 /**
  * Follow a ball until `stop(t, b)` says so, it comes to rest, or time is up.
  * @returns {Track}
  */
-export function trace(ball, env, { t0 = 0, time = 14, dt = 1 / 500, luck = null, stop = null, every = EVERY } = {}) {
+export function trace(ball, env, { t0 = 0, time = 14, dt = 1 / 500, luck = null, stop = null, every = EVERY, wall = null } = {}) {
   const b = { ...ball, p: ball.p.slice(), v: ball.v.slice(), w: ball.w.slice() };
   const track = new Track();
   let t = t0;
@@ -144,8 +155,17 @@ export function trace(ball, env, { t0 = 0, time = 14, dt = 1 / 500, luck = null,
       const a = s.roll + s.drag * v + ((0.5 * env.rho * AREA * 0.45) / M) * v * v;
       const k = Math.max(0, v - a * dt) / (v || 1);
       b.v = [b.v[0] * k, 0, b.v[2] * k];
+      // It skids until friction has given it the spin of a rolling ball.
+      const [sx, sz] = [b.v[0] + b.w[2] * R, b.v[2] - b.w[0] * R];
+      const slip = Math.hypot(sx, sz);
+      const f = SKID * G * dt;
+      if (slip > 3.5 * f) {
+        const [fx, fz] = [(-sx / slip) * f, (-sz / slip) * f];
+        b.v[0] += fx;
+        b.v[2] += fz;
+        b.w = [b.w[0] - (2.5 * fz) / R, b.w[1] * (1 - 2 * dt), b.w[2] + (2.5 * fx) / R];
+      } else b.w = [b.v[2] / R, b.w[1] * (1 - 2 * dt), -b.v[0] / R];
       b.p = [b.p[0] + b.v[0] * dt, R, b.p[2] + b.v[2] * dt];
-      b.w = [b.v[2] / R, 0, -b.v[0] / R];
     } else {
       const y0 = b.p[1];
       fly(b, dt, env);
@@ -165,6 +185,7 @@ export function trace(ball, env, { t0 = 0, time = 14, dt = 1 / 500, luck = null,
         }
       }
     }
+    if (wall) wall(b);
     t += dt;
     const end = stop && stop(t, b, track);
     if (t >= next || end) {

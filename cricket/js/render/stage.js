@@ -14,9 +14,9 @@ import { steady } from "./director.js";
 import { Library } from "./sprites.js";
 
 const TIERS = {
-  low: { dpr: 1.25, shadow: 512, big: false, density: 0.5, room: 50, fine: 0.6 },
-  medium: { dpr: 1.8, shadow: 1024, big: false, density: 1, room: 110, fine: 0.85 },
-  high: { dpr: 2.5, shadow: 1024, big: true, density: 1, room: 200, fine: 1 },
+  low: { dpr: 1.25, shadow: 512, big: false, density: 0.5, room: 60, fine: 0.6, loose: 0.42 },
+  medium: { dpr: 1.8, shadow: 1024, big: false, density: 1, room: 110, fine: 0.85, loose: 0.55 },
+  high: { dpr: 2.5, shadow: 1024, big: true, density: 1, room: 170, fine: 1, loose: 0.7 },
 };
 function guess() {
   const mem = navigator.deviceMemory || 4;
@@ -52,8 +52,9 @@ export class Stage {
     this.tierName = this.auto ? guess() : q;
     this.tier = TIERS[this.tierName];
     this.library.room = this.tier.room;
-    if (this.library.fine !== this.tier.fine) {
+    if (this.library.fine !== this.tier.fine || this.library.loose !== this.tier.loose) {
       this.library.fine = this.tier.fine;
+      this.library.loose = this.tier.loose;
       for (const s of [...this.library.sheets.values()]) this.library.drop(s);
     }
     const m = this.sky.sun.shadow;
@@ -158,8 +159,10 @@ export class Stage {
     c.lookAt(...v.look);
     // Tall windows see more height for the same width; keep the framing.
     const fov = this.fit(v.fov);
-    if (Math.abs(c.fov - fov) > 0.001) {
+    const close = v.near || 0.5;
+    if (Math.abs(c.fov - fov) > 1e-5 || c.near !== close) {
       c.fov = fov;
+      c.near = close;
       c.updateProjectionMatrix();
     }
   }
