@@ -124,6 +124,7 @@ export class Lobby {
       asked: () => this._asked(),
     });
     this.net = net;
+    this._say("Connecting…");
   }
   _begun() {
     clearTimeout(this.slow);
