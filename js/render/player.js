@@ -972,7 +972,7 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     let lie = this._lie(strike, ball, angle, balls, m, [1.18, 1.12, 1.24, 1.06, 1, 1.3]);
     const spotFor = (s) => {
       const { L, ox, oy } = world(s);
-      return place((d) => ({ x: ox - ca * L.ce * d, y: oy - sa * L.ce * d, z: L.z0 + L.se * d }), ca, sa, balls);
+      return place((d) => ({ x: ox - ca * L.ce * d, y: oy - sa * L.ce * d, z: L.z0 + L.se * d }), ca, sa, balls, m);
     };
     let spot = spotFor(lie);
     // The cue comes up to the hand, within reason.
@@ -1277,6 +1277,12 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     };
   }
 
+  /** From a point to the middle of the cue. */
+  _toCue(p) {
+    const { tip, dir } = this.cue;
+    const q = sub(p, tip);
+    return len(add(q, dir, clamp(-(q[0] * dir[0] + q[1] * dir[1] + q[2] * dir[2]), 0, CUE.length)));
+  }
   /** For the front arm: as deep as it is in the table, in the stick that its
    *  hand holds, or in the cue beyond the bridge. */
   _beside(st, wrist) {
@@ -1290,7 +1296,7 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
       const t = clamp(-(q[0] * to[0] + q[1] * to[1] + q[2] * to[2]), rest ? -this.rest.s : 0, long);
       const off = rest ? Math.abs(t) : t - start;
       const near = Math.max(0, r + 0.012 - len(add(q, to, t))) * smooth(clamp((off - 0.05) / 0.08, 0, 1));
-      return st.pen(p, r) + near;
+      return st.pen(p, r) + near + (rest ? Math.max(0, r + 0.014 - this._toCue(p)) : 0);
     };
   }
 

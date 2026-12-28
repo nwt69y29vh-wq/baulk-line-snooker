@@ -722,7 +722,7 @@ export class Game {
     return dress(this.settings);
   }
   _outfit(i) {
-    if (this.match.online) {
+    if (this.match?.online) {
       if (i === this.match.seat) return this.myOutfit();
       const them = this.match.look;
       // Two of the same: one wears another waistcoat.

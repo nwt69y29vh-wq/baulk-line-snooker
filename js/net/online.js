@@ -10,6 +10,7 @@
  * from. A phone that was closed goes through it again and is where it was.
  */
 import { CAST, dress } from "../cast.js";
+import { BALL_COUNT } from "../config.js";
 import { readShot } from "../rules.js";
 import { Link, canLink, newCode, readCode, CODE_LENGTH } from "./link.js";
 
@@ -52,6 +53,11 @@ const person = (o) => {
   const name = clean(o?.name, 14);
   return { name: name && name.toLowerCase() !== "you" ? name : "Your friend", look };
 };
+/** Numbers where there should be numbers: a garbled note must not stop a match. */
+const sound = (m) =>
+  (!m.balls || (Array.isArray(m.balls) && m.balls.length === BALL_COUNT && m.balls.every((p) => p === 0 || (Array.isArray(p) && p.length === 2 && p.every(Number.isFinite))))) &&
+  (m.t !== "shot" || (m.balls && [m.a, m.p, m.v, m.s, m.h, m.e].every(Number.isFinite))) &&
+  (m.t !== "done" || (m.balls && m.shot && m.after));
 const layout = (balls) => balls.map((b) => (b.onTable ? [b.x, b.y] : 0));
 
 export class Online {
@@ -169,6 +175,7 @@ export class Online {
       this.gone = true;
       return this.on.trouble("gone");
     }
+    if (!sound(m)) return;
     this.log.push({ note: m });
     this.keep();
   }

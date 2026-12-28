@@ -200,11 +200,14 @@ export class Arms {
 
   /** Where to put the bridge: near the ball, on cloth or rail but not half on
    *  each, at a height the hand can make, and clear of other balls. The whole
-   *  hand is tried on the table as it is, not only its middle. */
-  _place(at, ca, sa, balls) {
+   *  hand is tried on the table as it is, not only its middle.
+   *  @param {number} hand  whose: 1 a left hand on the table, -1 a right one;
+   *    left out, your own */
+  _place(at, ca, sa, balls, hand = 0) {
     const low = POSES[0].height;
     const high = POSES[POSES.length - 1].height;
-    const m = this.mirror;
+    const m = hand || this.mirror;
+    const kept = hand ? null : this.spot;
     let best = null;
     for (let d = 0.1; d <= 0.441; d += 0.02) {
       const o = at(d);
@@ -219,7 +222,7 @@ export class Arms {
         if (z > 0) on++;
         if (z >= 0) all++;
       }
-      let cost = Math.abs(d - BRIDGE) * 2 + (this.spot && Math.abs(d - this.spot.d) < 0.001 ? 0 : 0.08);
+      let cost = Math.abs(d - BRIDGE) * 2 + (kept && Math.abs(d - kept.d) < 0.001 ? 0 : 0.08);
       // Half on the timber and half in the air over the cloth is awkward.
       if (floor > 0) cost += 0.06 + 0.7 * Math.min(1, (all - on) / PALM.length);
       const h = o.z - floor;
@@ -400,8 +403,11 @@ export class Arms {
     /* ---- the arm behind it ---- */
     const ex = (eye.position.x - ox) * ca + (eye.position.y - oy) * sa;
     const ez = eye.position.z;
-    const sz = Math.max(0.17 + Math.max(0, ez - 0.3) * 0.6, wrist.z + 0.06);
-    const sy = 0.2;
+    // With the eye right down on the cloth the arm lies low and wide, so that
+    // it never comes between the eye and the table.
+    const low = clamp((0.3 - ez) / 0.16, 0, 1);
+    const sz = Math.max(mix(0.17, 0.085, low) + Math.max(0, ez - 0.3) * 0.6, wrist.z + mix(0.06, 0.02, low));
+    const sy = mix(0.2, 0.33, low);
     // As far back as the arm is long, or out of sight if that is further.
     const level = Math.sqrt(Math.max(0.03, 0.548 ** 2 - (sy - wrist.y) ** 2 - (sz - wrist.z) ** 2));
     const shoulder = V(Math.min(wrist.x - level, ex + mix(0.15, -0.12, tall)), sy, sz);
