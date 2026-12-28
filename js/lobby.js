@@ -45,6 +45,9 @@ export class Lobby {
     if (kept) $("m-rejoin").textContent = `Back to ${kept.name}`;
     $("m-rejoin").className = kept ? "go" : "";
     $("m-start").classList.toggle("go", !kept);
+    // Three buttons have to fit where there are two.
+    if (on) $("m-start").textContent = kept ? "New match" : "Create a match";
+    $("m-join").textContent = kept ? "Join" : "Join with a code";
     $("me").placeholder = CAST[this.ui.settings.who]?.name ?? "Name";
     if (on && this.asked) {
       const c = this.asked;

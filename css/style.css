@@ -236,6 +236,8 @@ h1 i{font-style:normal;font-weight:500;color:var(--dim)}
 .pair input{width:clamp(96px,17vw,150px);min-height:46px;background:var(--well);border:0;box-shadow:inset 0 0 0 1px var(--line);border-radius:8px;padding:4px 12px;font-size:16px;user-select:text;-webkit-user-select:text}
 
 .lobby{width:min(620px,100%);background:var(--panel);border-radius:12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 20px 60px rgba(0,0,0,.6);padding:clamp(14px,4.6vh,26px) clamp(16px,4vw,32px);display:grid;gap:clamp(9px,3vh,16px)}
+#lobby{grid-template-columns:minmax(0,1fr)}
+.lobby{grid-template-columns:minmax(0,1fr)}
 .lobby h2{font-size:clamp(25px,8vh,34px)}
 #lob-made{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px}
 #lob-code{font:800 clamp(52px,19vh,84px)/1 var(--cond);letter-spacing:.04em;color:var(--gold);user-select:text;-webkit-user-select:text}
@@ -344,7 +346,7 @@ aside canvas{width:100%;height:100%;display:block}
   .tile b{font-size:29px}
   .tile[aria-checked=true] :is(b,span){background:none;color:#fff}.tile[aria-checked=true] b{padding-top:0}
   .tile[aria-checked=true]::after{background:linear-gradient(90deg,rgba(4,8,6,.82),transparent 75%)}
-  .setup{flex-direction:column;align-items:stretch}.gos{margin:0}.gos button{flex:1 1 auto;padding:6px 10px!important}.pair input{width:50%}
+  .setup{flex-direction:column;align-items:stretch}.gos{margin:0;flex-wrap:wrap}.gos button{flex:1 1 auto;padding:6px 10px!important}.pair input{width:50%}
   .split{grid-template-columns:minmax(0,1fr);gap:26px}.side-menu button{min-height:52px;font-size:20px}.split .facts{order:-1}.side-menu h2{display:none}
   .book{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
   .tabs{grid-auto-flow:column;grid-auto-columns:max-content;gap:2px;justify-content:space-between}.tabs button{padding:4px 8px;font-size:18px}
@@ -379,5 +381,6 @@ aside canvas{width:100%;height:100%;display:block}
   #board{left:var(--l);right:calc(var(--r) + var(--strike) + 28px);width:auto;margin:0 auto;transform:none;font-size:15px}
   .side,.side.right{gap:5px;padding:0 3px}.frames{min-width:0;padding:0 7px;gap:6px}.pts{min-width:42px;font-size:17px}
 }
+@media (max-width:600px) and (orientation:landscape){.setup{gap:8px 7px}.setup .seg button{padding:4px 5.5px;font-size:15.5px}.pair input{width:92px;padding:4px 9px}.setup .gos button{padding:6px 10px!important;font-size:17px!important}.gos{gap:5px}}
 @media (max-width:600px){#board{font-size:14px}.who{font-size:13px}.side,.side.right{gap:4px}.on{width:16px;height:16px}.turn{border-width:5px;border-right-width:9px}.right .turn{border-left-width:9px}.frames{min-width:0;padding:0 5px;gap:4px}.pts{min-width:36px;padding:0 4px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

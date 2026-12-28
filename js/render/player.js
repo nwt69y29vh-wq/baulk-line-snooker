@@ -671,8 +671,8 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
       const was = st.down;
       st.down = down;
       const q = this._poke(st);
-      // And at the end of the stroke, when the elbow has come through.
-      if (!this.distant) this._poke(st, -0.2, q);
+      // And through the stroke, as the elbow comes forward.
+      if (!this.distant) for (const on of [0.07, 0.2]) this._poke(st, -on, q);
       const bad = down.strain + 14 * (q.skin + q.cloth + q.rod) + 9 * (Math.max(0, q.trunk - 0.02) + Math.max(0, q.legs - 0.012)) + 3 * (q.trunk + q.legs);
       if (bad < least) (least = bad), (st.sunk = q);
       else st.down = was;
@@ -682,6 +682,19 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
       if (q.rod) o.rod += q.rod * 0.8 + 0.004;
       o.fat += Math.max(0, q.trunk - 0.006) * 0.8;
       o.leg += Math.max(0, q.legs - 0.003) * 0.9;
+    }
+    // If only the end of the follow-through touches them, it ends sooner.
+    if (st.sunk && !this.distant && st.sunk.skin + st.sunk.cloth > 5e-4) {
+      const blank = () => ({ skin: 0, cloth: 0, rod: 0, trunk: 0, legs: 0 });
+      const touches = (pull) => ((q) => q.skin + q.cloth > 5e-4)(this._poke(st, pull, blank()));
+      if (!touches(0.05))
+        for (const on of [0.14, 0.09, 0.05]) {
+          st.clear = on;
+          if (!touches(-on)) {
+            st.sunk.skin = st.sunk.cloth = 0;
+            break;
+          }
+        }
     }
     // Still in something: say so, and another way to play it may be better.
     if (st.sunk) {
@@ -812,6 +825,7 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     const wrist = add(g, [-0.02, -0.09, 0.03]);
     const r = chooseRest((s) => L.at(s)[2], balls, L.ce, top);
     st.rest = r.kind;
+    st.cramped = r.cost > 1.45;
     st.joint = add(r.base, [0, 0, RESTS[r.kind].join + r.lift]);
     // The stick lies on the cloth, or over the cushion if that is in the way.
     // A hand closes round it, and needs room for its fingers underneath.
@@ -996,11 +1010,13 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
         const v = world(lay);
         const others = balls.filter((b, i) => i && b.onTable).map((b) => v.local(b.x, b.y));
         const r = this._rested(lay, v, others, set);
+        // No room for the rest itself: then not with a rest.
+        if (r.cramped) r.down.strain += 0.5;
         if (r.down.strain < st.down.strain - (set ? 0.05 : 0)) (st = r), (w = v);
       }
     }
     const { L, ox, oy, X, Y } = w;
-    st.free = ahead(ox, oy, L.z0, angle, L.se / L.ce, balls);
+    st.free = Math.min(ahead(ox, oy, L.z0, angle, L.se / L.ce, balls), st.clear ?? 0.2);
     return { st, m, ox, oy, X, Y, strain: st.down.strain };
   }
 
