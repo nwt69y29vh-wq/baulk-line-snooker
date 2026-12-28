@@ -24,13 +24,32 @@ Open the address on the phone and choose "Add to Home Screen". Open the game
 from its new icon once while online and wait for the menu. After that it also
 works offline.
 
+## Play a friend online
+
+Main menu, Online. One of you creates a match and sends the six-character code
+(or the link that goes with it); the other joins with it. Nothing to install
+and no account.
+
+There is no server of our own behind this: a page on GitHub Pages cannot have
+one. The two phones pass each other small sealed notes through free public MQTT
+relays (the list is at the top of `js/net/link.js`), several at once in case one
+is down. That is fine for friends. Those relays promise nothing, though, so for
+a real launch put the address of a relay of your own in that list; any MQTT
+broker with secure WebSockets will do.
+
+Whoever plays a stroke is right about it. Their phone sends the stroke, and
+then how it ended; the other phone plays the same stroke with the same physics
+and corrects itself should it differ. Raise `PROTOCOL` in `js/net/online.js`
+when a change to the physics or the rules means that old and new copies of the
+game should not play each other.
+
 ## One file, no server
 
     npm install esbuild
     node tools/offline/build.mjs offline
 
 This writes `offline/Baulk Line Snooker.html`, the whole game in one file that
-opens straight from disk.
+opens straight from disk. (Online play needs the web version.)
 
 `docs/How the game works.pdf` explains the code in plain English.
 
@@ -57,6 +76,11 @@ still agree with each other.
     js/predict.js           the aiming guide, run on the same physics
     js/game.js              turns, modes, saved matches
     js/stroke.js            the timing of a cue action
+    js/cast.js              the players you can be, or meet
+    js/lobby.js             making and joining an online match
+    js/net/online.js        one match on two phones: turns, strokes, coming back
+    js/net/link.js          the line between them: sealed, numbered, sent again
+    js/net/mqtt.js          a small client for the relays
     js/ui.js, js/input.js   controls and scoreboard
     js/options.js           the settings pages, with their previews
     js/audio.js             the mixer: five faders, and what the hall is doing
@@ -71,7 +95,9 @@ still agree with each other.
     js/render/player.js     whoever is at the table, as the television sees them
     js/render/stance.js     where feet, hips, arms and eyes go for any shot
     js/render/walk.js       the way round the table, footprint by footprint
-    js/render/hair.js       everybody's hair: the cut, the comb and the strands
+    js/render/hair.js       short hair: the cut, the comb and the strands
+    js/render/locks.js      long wavy hair, lock by lock
+    js/render/lie.js        the table as something solid, for hands, cues and sleeves
     js/render/rest.js       the rests: cross, spider and swan-neck, and which to use
     js/render/marks.js      the sheet that the marks on the cloth are drawn on
     js/render/player-data.js  the player's body and clothes (made by tools/)

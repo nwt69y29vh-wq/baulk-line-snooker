@@ -2,7 +2,7 @@
  * sw.js: offline support. Serves from the network when it can, so updates
  * arrive straight away, and from the cache when it cannot.
  */
-const CACHE = "baulk-line-v9";
+const CACHE = "baulk-line-v10";
 const FILES = [
   "./",
   "index.html",
@@ -13,6 +13,11 @@ const FILES = [
   "js/config.js",
   "js/settings.js",
   "js/game.js",
+  "js/cast.js",
+  "js/lobby.js",
+  "js/net/online.js",
+  "js/net/link.js",
+  "js/net/mqtt.js",
   "js/stroke.js",
   "js/rules.js",
   "js/ai.js",
@@ -37,6 +42,8 @@ const FILES = [
   "js/render/stance.js",
   "js/render/walk.js",
   "js/render/hair.js",
+  "js/render/locks.js",
+  "js/render/lie.js",
   "js/render/rest.js",
   "js/render/marks.js",
   "js/render/venue.js",

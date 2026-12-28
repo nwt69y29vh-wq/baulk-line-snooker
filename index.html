@@ -92,6 +92,7 @@
     <button id="d-undo">Undo shot</button><button id="d-edit" aria-pressed="false">Move balls</button><button id="d-add" hidden>Add ball</button><button id="d-layout">Change layout</button>
   </div>
 
+  <div id="net" role="status" hidden><i></i><span></span></div>
   <button id="badge" aria-label="Spin" hidden><i></i></button>
   <div id="bar" role="slider" tabindex="0" aria-label="Shot power" aria-valuemin="0" aria-valuemax="100" aria-valuenow="42"><i></i><b id="bar-n">42</b></div>
   <button id="strike" aria-label="Play the shot"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="45" class="ring"/><circle cx="50" cy="50" r="45" class="arc" id="strike-arc"/><circle cx="50" cy="50" r="45" class="ticks"/></svg><span>Strike</span></button>
@@ -127,6 +128,7 @@
     <button class="tile" id="m-resume" hidden><canvas width="400" height="400"></canvas><b>Resume match</b><span id="m-saved"></span></button>
     <div id="m-mode" role="radiogroup" aria-label="Game">
       <button class="tile" data-v="ai" role="radio"><canvas width="400" height="400"></canvas><b>Versus computer</b><span>Club, League or Pro</span></button>
+      <button class="tile" data-v="online" role="radio"><canvas width="400" height="400"></canvas><b>Online</b><span>A friend, by code</span></button>
       <button class="tile" data-v="two" role="radio"><canvas width="400" height="400"></canvas><b>Two players</b><span>Share one screen</span></button>
       <button class="tile" data-v="practice" role="radio"><canvas width="400" height="400"></canvas><b>Practice</b><span>Set up any shot</span></button>
     </div>
@@ -144,7 +146,11 @@
       <label for="n1">Names</label>
       <div class="pair"><input id="n1" maxlength="14" autocomplete="off" aria-label="First player"><input id="n2" maxlength="14" autocomplete="off" aria-label="Second player"></div>
     </div>
-    <div class="opts" data-for="ai two">
+    <div class="opts" data-for="online">
+      <label for="me">Your name</label>
+      <div class="pair"><input id="me" maxlength="14" autocomplete="off" enterkeyhint="done"></div>
+    </div>
+    <div class="opts" data-for="ai two online">
       <span id="l-frames">Best of</span>
       <div class="seg" id="m-frames" role="radiogroup" aria-labelledby="l-frames"><button data-v="1" role="radio">1</button><button data-v="3" role="radio">3</button><button data-v="5" role="radio">5</button><button data-v="9" role="radio">9</button></div>
     </div>
@@ -152,9 +158,30 @@
       <span id="l-layout">Start with</span>
       <div class="seg" id="m-layout" role="radiogroup" aria-labelledby="l-layout"></div>
     </div>
-    <button class="go" id="m-start">Break off</button>
+    <div class="gos">
+      <button id="m-rejoin" hidden></button>
+      <button id="m-join">Join with a code</button>
+      <button class="go" id="m-start">Break off</button>
+    </div>
   </div>
 </main>
+
+<!-- two phones, one table -->
+<div id="lobby" class="veil" role="dialog" aria-labelledby="lob-title" hidden>
+  <div class="lobby">
+    <h2 id="lob-title"></h2>
+    <div id="lob-made">
+      <output id="lob-code" aria-label="Your code"></output>
+      <div class="acts"><button class="go" id="lob-share">Send the code</button><button id="lob-copy">Copy link</button></div>
+    </div>
+    <form id="lob-join">
+      <input id="lob-in" aria-label="Code" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="ABC DEF" maxlength="9">
+      <button class="go" id="lob-go">Join</button>
+    </form>
+    <p id="lob-say" role="status"></p>
+    <div class="acts"><button id="lob-back">Back</button></div>
+  </div>
+</div>
 
 <div id="pause" class="veil" role="dialog" aria-label="Paused" hidden>
   <div class="split">
@@ -188,6 +215,7 @@
     <p><b>Order of play</b>Pot a red, then a colour, then a red. After the last red, take the colours from yellow to black.</p>
     <p><b>Fouls</b>Four to seven points to the other player, who may play on, take a free ball if snookered, or ask you to play again.</p>
     <p><b>Stalemate</b>If nobody can make progress, offer a re-rack from the pause menu. Scores are wiped and the same player breaks.</p>
+    <p><b>Online</b>One of you makes a match and sends the code; the other joins with it. Each plays on their own phone. If one of you is cut off or closes the game, the match waits, and Online on the main menu leads back to it.</p>
     <p><b>Waiting</b>Hold a finger on the table to hurry slow balls along, and tap to skip the computer's walk to the table.</p>
     <p><b>Keyboard</b>Left and right aim, up and down set power, W A S D move the tip, Space strikes, C changes camera, Esc pauses.</p>
   </div>

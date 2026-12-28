@@ -60,13 +60,14 @@ export const DEFAULTS = {
   level: "league",
   rival: "jet", // reid | jet | cass | house
   bestOf: 3,
+  me: "", // your name, for the other phone
   p1: "Player 1",
   p2: "Player 2",
   hints: {},
   rev: 4,
 };
 /** What belongs to the menus and the match rather than to a settings page. */
-const NOT_PREFERENCES = ["mode", "level", "rival", "bestOf", "p1", "p2", "hints", "rev"];
+const NOT_PREFERENCES = ["mode", "level", "rival", "bestOf", "me", "p1", "p2", "hints", "rev"];
 
 const read = (k) => {
   try {

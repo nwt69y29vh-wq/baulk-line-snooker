@@ -28,6 +28,7 @@ import { Predictor } from "./predict.js";
 import { saveMatch, loadMatch } from "./settings.js";
 import { Wear } from "./wear.js";
 import { CAST, dress, dressed, other } from "./cast.js";
+import { layout } from "./net/online.js";
 
 const { R } = BALL;
 /** Seconds after the strike before the picture goes to the main camera. */
@@ -112,6 +113,7 @@ export class Game {
     this.match = null;
     this.frame = null;
     this.practice = null;
+    this.net = null; // the other phone, in an online match
     this.fast = false;
     this.paused = false;
     this.applySettings();
@@ -120,7 +122,8 @@ export class Game {
   }
 
   applySettings() {
-    const s = this.settings;
+    // Online, both play on the same cloth, by the same rules.
+    const s = { ...this.settings, ...this.match?.rules };
     this.sim.muRoll = TABLE_SPEEDS[s.speed].muRoll;
     this.sound.setMix({ master: s.volume, balls: s.volBalls, cue: s.volCue, crowd: s.volCrowd, ambient: s.volAmbient });
     this.view.balls.spotted = s.spots;
@@ -139,7 +142,9 @@ export class Game {
   /* ----------------------------------------------------------- match */
 
   get human() {
-    return !this.match || !this.match.ai || this.frame?.player === 0;
+    const m = this.match;
+    if (m?.online) return this.frame?.player === m.seat;
+    return !m || !m.ai || this.frame?.player === 0;
   }
   get canAim() {
     return this.state === "aim" && !this.paused;
@@ -147,6 +152,8 @@ export class Game {
 
   newMatch(opts) {
     this.practice = null;
+    if (opts.mode === "online") return this._newOnline(opts);
+    this.net = null;
     const rival = other(opts.rival, this.settings.who);
     this.match = {
       ai: opts.mode === "ai",
@@ -166,6 +173,32 @@ export class Game {
     this._expect();
   }
 
+  /** The phone that made the match sets it up for both. */
+  _newOnline({ net, seat, bestOf }) {
+    const { speed, miss } = this.settings;
+    this.net = net;
+    this.match = {
+      online: true,
+      seat,
+      bestOf,
+      rules: { speed, miss },
+      names: seat ? [net.them.name, "You"] : ["You", net.them.name],
+      look: net.them.look,
+      frames: [0, 0],
+      best: [0, 0],
+      tally: blankTally(),
+      breaker: Math.random() < 0.5 ? 0 : 1,
+      number: 1,
+      rack: 0, // counts every time the balls are set up
+      shots: 0,
+      ready: [false, false],
+    };
+    this.applySettings();
+    this.brush();
+    this.startFrame();
+    this._expect();
+  }
+
   /** Brush the cloth and wipe the white. */
   brush() {
     this.view.marks.clear();
@@ -178,8 +211,20 @@ export class Game {
     for (const i of [1, 0]) setTimeout(() => this.match && this.view.player?.expect(this._outfit(i)), 300 + 500 * i);
   }
 
-  startFrame() {
+  /** @param {object} given  how the other phone has set it up, if it has */
+  startFrame(given = null) {
     rackFrame(this.sim.balls);
+    if (this.net) {
+      const { match } = this;
+      if (given) {
+        for (const k of ["breaker", "number", "frames", "best", "tally", "rack"]) match[k] = given[k];
+        this.lay(given.balls);
+      } else match.rack++;
+      Object.assign(match, { shots: 0, ready: [false, false] });
+      const { breaker, number, frames, best, tally, rack } = match;
+      if (!given) this.net.send({ t: "frame", breaker, number, frames, best, tally, rack, balls: layout(this.sim.balls) });
+      this.ui.closeOver();
+    }
     this.nets = null;
     this.frame = new Frame(this.sim.balls, this.match.breaker, { missRule: this.settings.miss });
     this.aim.power = 0.65;
@@ -254,10 +299,15 @@ export class Game {
   }
 
   quit() {
-    if (this.match && this.state !== "over") this.save();
+    if (this.net) {
+      // Once somebody has won there is nothing to come back to.
+      this.net.leave(this.state === "over" || !!this.net.gone);
+      this.net = null;
+    } else if (this.match && this.state !== "over") this.save();
     this.state = "menu";
     this.plan = null;
     this.match = this.frame = this.practice = null;
+    this.applySettings();
     rackFrame(this.sim.balls);
     this.sync();
     this.view.guides.show(null);
@@ -269,6 +319,7 @@ export class Game {
   /* ------------------------------------------------- save and resume */
 
   save() {
+    if (this.net) return this.net.keep();
     if (!this.match || !this.saved) return;
     saveMatch({ v: 1, match: this.match, ...this.saved });
   }
@@ -277,33 +328,56 @@ export class Game {
     this.saved = {
       marks: this.view.marks.save(),
       frame: this.frame.save(),
-      balls: this.sim.balls.map((b) => (b.onTable ? [b.x, b.y] : 0)),
+      balls: layout(this.sim.balls),
     };
-    this.save();
+    if (this.net) this.net.mark({ match: structuredClone(this.match), saved: this.saved });
+    else this.save();
   }
 
   resume() {
     const s = loadMatch();
     if (!s || s.v !== 1) return false;
-    this.practice = null;
-    this.match = s.match;
+    this.net = null;
     this.ai.setLevel(s.match.level);
-    this.view.marks.load(s.marks);
-    this.wear.wipe();
-    this._expect();
-    s.balls.forEach((p, i) => {
-      if (p) this.sim.balls[i].place(p[0], p[1]);
-      else {
-        this.sim.balls[i].stop();
-        this.sim.balls[i].state = POTTED;
-      }
-    });
-    this.frame = new Frame(this.sim.balls, 0, { missRule: this.settings.miss }).load(s.frame);
-    this.frame.log.push({}); // not a fresh rack: no scripted break-off
-    if (this.frame.redsLeft === 15 && this.frame.scores[0] + this.frame.scores[1] === 0) this.frame.log = [];
+    this._setUp(s.match, s);
     this.ui.call("Match resumed", `${this.name(this.frame.player)} to play`);
     this.beginTurn();
     return true;
+  }
+
+  /** An online match as it was, or as the other phone says it is. */
+  restore({ match, saved, over }, net) {
+    this.net = net;
+    this.state = "pause";
+    this.wait = null;
+    this._setUp(structuredClone(match), saved);
+    this.applySettings();
+    this.view.rig.menu = false;
+    if (over) return this._frameOver(true);
+    this.beginTurn();
+  }
+
+  /** Put the balls where somebody says they are. */
+  lay(balls) {
+    balls.forEach((p, i) => {
+      const b = this.sim.balls[i];
+      if (p) return b.place(p[0], p[1]);
+      b.stop();
+      b.state = POTTED;
+    });
+    this.sync();
+  }
+
+  _setUp(match, s) {
+    this.practice = null;
+    this.match = match;
+    this.view.marks.load(s.marks);
+    this.wear.wipe();
+    this._expect();
+    this.lay(s.balls);
+    this.frame = new Frame(this.sim.balls, 0, { missRule: this.settings.miss }).load(s.frame);
+    this.frame.log.push({}); // not a fresh rack: no scripted break-off
+    if (this.frame.redsLeft === 15 && this.frame.scores[0] + this.frame.scores[1] === 0) this.frame.log = [];
   }
 
   /* ------------------------------------------------------------ turns */
@@ -344,8 +418,10 @@ export class Game {
     } else {
       this.state = "think";
       this.swing = null;
+      this.watched = false;
       this._wait();
-      this.plan = this.ai.wantsToConcede(this.frame) ? "concede" : this.ai.plan(sim, this.frame);
+      if (this.net) this.plan = "wait";
+      else this.plan = this.ai.wantsToConcede(this.frame) ? "concede" : this.ai.plan(sim, this.frame);
       this.thinkTime = 0;
       this.view.guides.show(null);
     }
@@ -526,21 +602,33 @@ export class Game {
       });
       if (this.practice.undo.length > 40) this.practice.undo.shift();
     }
-    this.start = sim.balls.map((b) => ({ x: b.x, y: b.y }));
-    this.touching = touchingBalls(sim.balls);
-    this.legal = frame ? frame.legalFirst() : [];
-    frame?.beginStroke();
+    const speed = this.net && !this.human ? this.speed : strokeSpeed(aim.power, this.cue.height);
+    if (this.net) {
+      this.match.shots++;
+      const { side, height, elev } = this.cue;
+      if (this.human) this.net.send({ t: "shot", n: this.match.shots, balls: layout(sim.balls), on: frame.nominated, a: aim.angle, p: aim.power, v: speed, s: side, h: height, e: elev });
+    }
+    this.before();
     this.view.guides.show(null);
     this.view.guides.setHand(null);
     this.state = "strike";
     this.story = null;
     this.cheer = 0;
     this.director.start(sim, { angle: aim.angle, power: aim.power, ...this.cue }, "all");
-    const speed = strokeSpeed(aim.power, this.cue.height);
-    this.stroke = { t: 0, speed, plan: planStroke(this.pull, aim.power, speed), ball: { x: sim.balls[0].x, y: sim.balls[0].y, z: R } };
+    this.stroke = { mine: this.human, t: 0, speed, plan: planStroke(this.pull, aim.power, speed), ball: { x: sim.balls[0].x, y: sim.balls[0].y, z: R } };
     // The main camera is about to see who played it.
     if (this.human) this._come(aim.angle, this.cue);
     this.ui.refresh();
+  }
+
+  /** Take down what the referee needs to know about the position. */
+  before() {
+    const { sim, frame } = this;
+    this.start = sim.balls.map((b) => ({ x: b.x, y: b.y }));
+    this.touching = touchingBalls(sim.balls);
+    this.legal = frame ? frame.legalFirst() : [];
+    frame?.beginStroke();
+    return this;
   }
 
   _strikeFrame(dt) {
@@ -634,6 +722,12 @@ export class Game {
     return dress(this.settings);
   }
   _outfit(i) {
+    if (this.match.online) {
+      if (i === this.match.seat) return this.myOutfit();
+      const them = this.match.look;
+      // Two of the same: one wears another waistcoat.
+      return them.build === this.myOutfit().build ? { ...them, vest: them.vest === "burgundy" ? "green" : "burgundy" } : them;
+    }
     if (i === 0) return this.myOutfit();
     // Somebody may have become them since the match began.
     return dressed(other(this.match.rival, this.settings.who), this.match.ai ? this.match.level : "league");
@@ -642,7 +736,7 @@ export class Game {
   /** Down for the shot; up again, and watching, once it is played. */
   _attend(dt) {
     const { person, view } = this;
-    const played = this.state === "run" || this.state === "pause";
+    const played = ["run", "pause", "await"].includes(this.state) && !!this.stroke;
     if (person && !played && this.state !== "think" && this.state !== "strike") this.person = null;
     if (!this.person || !this.peopled) {
       view.body = null;
@@ -796,11 +890,26 @@ export class Game {
     this.sync();
     this._drawCue(false);
     if (this.practice) return this._practiceSettled(shot);
+    // Their stroke: they say how it ended.
+    if (this.net && !this.stroke.mine) return this._await("done");
+    this.judge(shot, this.stroke.mine);
+  }
+
+  /**
+   * The referee.
+   * @param {boolean} tell  the other phone, of a stroke played on this one
+   * @param {object} after  the frame as the striker's phone has it
+   */
+  judge(shot, tell = false, after = null) {
+    const { sim } = this;
     const f = this.frame;
+    const balls = this.net && tell ? layout(sim.balls) : null;
     // A colour hit without being declared counts as the declared one.
     if (f.phase === PHASE.COLOUR && !f.nominated && shot.firstHits.length) f.nominate(shot.firstHits[0]);
     const before = f.scores.slice();
     const r = f.judge(shot);
+    if (after && JSON.stringify(f.save()) !== JSON.stringify(after)) f.load(after);
+    if (balls) this.net.send({ t: "done", n: this.match.shots, balls, shot, after: f.save() });
     this._tally(r);
     this.sync();
     this._audience(r, before);
@@ -816,6 +925,8 @@ export class Game {
         this.state = "decide";
         this.ui.refresh();
         this.ui.askAfterFoul(r);
+      } else if (this.net) {
+        this._await("choice");
       } else {
         this._later(1.5, () => {
           const c = this.ai.chooseAfterFoul(sim, f, r);
@@ -838,7 +949,7 @@ export class Game {
     } else {
       const last = this.lastRun ?? 0;
       if (last >= 25) this.react("clap", 0.7, 2.6);
-      else if (this.story.nearest < 0.075) this.react("sigh", 0.8);
+      else if (this.story?.nearest < 0.075) this.react("sigh", 0.8);
     }
     this.lastRun = r.points ? run : 0;
   }
@@ -850,7 +961,14 @@ export class Game {
     this.sync();
   }
 
+  /** The person at this phone has chosen. */
   decide(choice) {
+    this.net?.send({ t: "choice", c: choice });
+    this.decided(choice);
+  }
+  decided(choice) {
+    if (this.net && !this.human && choice !== "play") this.ui.call(choice === "replace" ? "Balls replaced" : "Play again", `${this.name(this.frame.player)} asks you to play again`);
+    this.ui.closeSheet();
     this.frame.resolveFoul(choice);
     this.sync();
     this.beginTurn();
@@ -886,20 +1004,139 @@ export class Game {
     if (this.state === "think" && this.swing?.down) this.swing.t = Math.max(this.swing.t, this.swing.down);
   }
 
-  _frameOver() {
+  /* ------------------------------------------------ the other phone */
+
+  /** Nothing to do until they have told us more. */
+  _await(what) {
+    this.state = "await";
+    this.awaiting = what;
+    this.wait = null;
+    this.ui.refresh();
+  }
+  /** They have struck the ball: play the same stroke here. */
+  theirShot(m) {
+    this.view.guides.show(null);
+    this.lay(m.balls);
+    this.plan = null;
+    if (m.on) this.frame.nominate(m.on);
+    this.speed = m.v;
+    this._go({ angle: m.a, power: m.p, side: m.s, height: m.h, elev: m.e });
+  }
+  /** And this is how it ended for them. */
+  theirResult({ balls, shot, after }) {
+    const { sim } = this;
+    // Should the two differ, the balls glide the last bit.
+    const far = Math.max(...balls.map((p, i) => (p && sim.balls[i].onTable ? Math.hypot(p[0] - sim.balls[i].x, p[1] - sim.balls[i].y) : !p === !sim.balls[i].onTable ? 0 : 1)));
+    this.differed = far;
+    const end = () => {
+      this.lay(balls);
+      this.judge(shot, false, after);
+    };
+    if (far < 0.0005 || far >= 1) return end();
+    this.glide = { t: 0, from: layout(sim.balls), to: balls, end };
+  }
+  _glideFrame(dt) {
+    const g = this.glide;
+    g.t = Math.min(1, g.t + dt / 0.35);
+    const k = g.t * g.t * (3 - 2 * g.t);
+    g.from.forEach((p, i) => p && g.to[i] && this.sim.balls[i].place(p[0] + (g.to[i][0] - p[0]) * k, p[1] + (g.to[i][1] - p[1]) * k));
+    this.sync();
+    if (g.t < 1) return;
+    this.glide = null;
+    g.end();
+  }
+  /** Show where they are pointing the cue while they line up. */
+  _watchAim(dt) {
+    const g = this.net.glimpse;
+    const { match, sim, aim } = this;
+    if (!g || g.f !== match.rack || g.n !== match.shots) return;
+    const c = sim.balls[0];
+    let moved = false;
+    if (g.b && this.inHand) {
+      const p = clampToD(g.b[0], g.b[1]);
+      const k = 1 - Math.exp(-dt * 9);
+      if (Math.hypot(p.x - c.x, p.y - c.y) > 1e-4) {
+        c.place(c.x + (p.x - c.x) * k, c.y + (p.y - c.y) * k);
+        this.sync();
+        moved = true;
+      }
+    }
+    const turn = wrap(g.a - aim.angle);
+    if (Math.abs(turn) > 1e-5 || !this.watched) {
+      aim.angle += Math.abs(turn) < 2e-4 ? turn : turn * (1 - Math.exp(-dt * 8));
+      moved = true;
+    }
+    if (moved) {
+      this.predictor.start(sim, { angle: aim.angle, power: 0.5, side: 0, height: 0, elev: 0 }, "line");
+      this.watched = true;
+    }
+    if (this.predictor.run(4) || moved) {
+      this.prediction = this.predictor.out;
+      this.view.guides.show(this.prediction, false);
+      this.view.dirty = true;
+    }
+  }
+  /** Somebody gives up the frame. */
+  yielded(who) {
+    this.plan = this.wait = this.glide = null;
+    this.ui.closeSheet();
+    this.frame.concede(who);
+    this.view.guides.show(null);
+    if (who !== this.match.seat) this.ui.call("Frame conceded", `${this.name(who)} concedes`);
+    this._frameOver();
+  }
+  /** Ready for the next frame; it begins when both are. */
+  ready(who) {
+    const { match } = this;
+    match.ready[who] = true;
+    if (match.ready[0] && match.ready[1]) {
+      if (match.seat === 0 && !this.net.again) this._onward();
+      else if (match.seat === 0) this.due = true;
+    } else this.ui.waitReady(match.ready[match.seat]);
+  }
+  _onward() {
+    const { match } = this;
+    if (Math.max(...match.frames) > match.bestOf / 2) Object.assign(match, { frames: [0, 0], best: [0, 0], number: 0 });
+    if (match.bestOf > 1 || !match.number) match.tally = blankTally();
+    match.number++;
+    match.breaker = 1 - match.breaker;
+    this.startFrame();
+  }
+  /** Their answer to the offer of a re-rack. */
+  answered({ yes, n }) {
+    if (n !== this.match.shots) return;
+    if (!yes) return this.ui.note(`${this.name(1 - this.match.seat)} wants to play on`);
+    if (this.match.seat === 0) this._again();
+  }
+  answer(yes) {
+    this.net.send({ t: "answer", yes, n: this.match.shots });
+    if (yes && this.match.seat === 0) this._again();
+  }
+  _again() {
+    this.lastRun = 0;
+    this.startFrame();
+    this.ui.call("Stalemate", `Balls re-racked, ${this.name(this.match.breaker)} to break again`);
+  }
+
+  _frameOver(again = false) {
     const { match, frame } = this;
-    match.frames[frame.winner]++;
+    if (!again) match.frames[frame.winner]++;
     frame.highBreak.forEach((b, i) => (match.best[i] = Math.max(match.best[i], b)));
     const need = Math.floor(match.bestOf / 2) + 1;
     const done = match.frames[frame.winner] >= need;
     this.state = "over";
+    if (this.net) this.net.mark({ match: structuredClone(match), saved: { marks: [], frame: frame.save(), balls: layout(this.sim.balls) }, over: true });
+    else saveMatch(null);
     this.saved = null;
-    saveMatch(null);
     this.ui.refresh();
     this.ui.frameOver({ done, winner: frame.winner });
   }
 
   nextFrame() {
+    if (this.net) {
+      this.net.send({ t: "ready" });
+      return this.ready(this.match.seat);
+    }
     if (this.match.bestOf > 1) this.match.tally = blankTally();
     this.match.number++;
     this.match.breaker = 1 - this.match.breaker;
@@ -914,6 +1151,11 @@ export class Game {
   offerRerack() {
     const { frame, match } = this;
     if (!frame || frame.over || !["aim", "decide"].includes(this.state)) return;
+    if (this.net) {
+      if (!this.human || this.state !== "aim") return this.ui.note("Offer it when it is your shot");
+      this.net.send({ t: "rerack", n: match.shots });
+      return this.ui.note(`${this.name(1 - match.seat)} has been asked`);
+    }
     let quiet = 0;
     for (let i = frame.log.length - 1; i >= 0 && !frame.log[i].points; i--) quiet++;
     if (match.ai && quiet < 6) return this.ui.note("The computer wants to play on");
@@ -924,6 +1166,10 @@ export class Game {
 
   concede() {
     if (!this.frame || this.frame.over || this.state === "over") return;
+    if (this.net) {
+      this.net.send({ t: "concede" });
+      return this.yielded(this.match.seat);
+    }
     this.plan = null;
     this.frame.concede(this.match.ai ? 0 : this.frame.player);
     this.view.guides.show(null);
@@ -934,6 +1180,7 @@ export class Game {
 
   _thinkFrame(dt) {
     this.thinkTime += dt;
+    if (this.plan === "wait") return this._watchAim(dt);
     if (this.plan === "concede") {
       if (this.thinkTime < 1.2) return;
       this.plan = null;
@@ -947,21 +1194,15 @@ export class Game {
       do {
         const r = this.plan.next();
         if (r.done) {
-          this.choice = r.value;
           this.plan = null;
-          const c = this.choice;
+          const c = r.value;
           if (c.place) {
             const p = freeSpotInD(this.sim.balls, c.place.x, c.place.y, clampToD);
             this.sim.balls[0].place(p.x, p.y);
             this.sync();
           }
-          this.swing = { t: 0, from: this.aim.angle, turn: wrap(c.angle - this.aim.angle), cut: 0 };
-          const stood = this.person;
-          this._come(c.angle, { side: c.side, height: c.height, elev: c.elev }, true);
-          if (this.person) this._plan(stood);
-          if (this.view.rig.mode !== "main") this.view.rig.cut();
           if (this.frame.mustNominate) this.frame.nominate(c.nominate);
-          this.ui.refresh();
+          this._go(c);
           break;
         }
       } while (performance.now() < until);
@@ -986,10 +1227,22 @@ export class Game {
     }
   }
 
+  /** They know what to play: up to the table. */
+  _go(c) {
+    this.choice = c;
+    this.swing = { t: 0, from: this.aim.angle, turn: wrap(c.angle - this.aim.angle), cut: 0 };
+    const stood = this.person;
+    this._come(c.angle, { side: c.side, height: c.height, elev: c.elev }, true);
+    if (this.person) this._plan(stood);
+    if (this.view.rig.mode !== "main") this.view.rig.cut();
+    this.ui.refresh();
+  }
+
   /** The computer's turn as a timetable, in seconds from now. */
   _plan(stood) {
     const s = this.swing;
-    const pace = PACES[this.settings.pace] ?? PACES.normal;
+    // Online the stroke has been played already: only the end of the walk.
+    const pace = PACES[this.net ? "quick" : this.settings.pace] ?? PACES.normal;
     const still = matchMedia("(prefers-reduced-motion:reduce)").matches;
     const long = this.view.player.route?.time ?? 0;
     this.person.seen = stood?.seen ?? 0;
@@ -1141,6 +1394,11 @@ export class Game {
   }
 
   tick(dt) {
+    if (this.net && this.match && !this.paused) {
+      this.net.feed();
+      if (this.due) (this.due = false), this._onward();
+      if (this.state === "aim" && this.human) this.net.show(performance.now(), this.aim, this.sim.balls[0], this.inHand);
+    }
     if (!this.paused) {
       if (this.state === "aim") {
         if (this.aimDirty) this.resolve();
@@ -1156,15 +1414,16 @@ export class Game {
           this.wait = null;
           fn();
         }
-      } else if (this.state === "menu") this._drawCue(false);
+      } else if (this.state === "await" && this.glide) this._glideFrame(dt);
+      else if (this.state === "menu") this._drawCue(false);
     }
     const rig = this.view.rig;
     // Once the ball is on its way, the main camera has it until play resumes.
-    const running = this.state === "run" || this.state === "pause";
+    const running = ["run", "pause", "await"].includes(this.state);
     // The computer thinks and walks round in the main camera, and gets down in
     // close-up.
     const wide = (this.state === "think" && (!this.swing || this.swing.t < this.swing.cut)) || !this.settings.closeups;
-    const watching = !this.human && ["think", "strike", "run", "pause"].includes(this.state) ? (wide ? "main" : "tv") : "cue";
+    const watching = !this.human && ["think", "strike", "run", "pause", "await"].includes(this.state) ? (wide ? "main" : "tv") : "cue";
     rig.aim({
       mode: this.state === "over" ? "over" : running && this.settings.after !== "cue" && !this.down ? (this.settings.after === "top" ? "top" : "main") : watching,
       cue: running && this.stroke ? this.stroke.ball : this.sim.balls[0].onTable ? this.sim.balls[0] : this.stroke?.ball ?? this.sim.balls[0],

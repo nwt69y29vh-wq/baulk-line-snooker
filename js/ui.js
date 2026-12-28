@@ -8,6 +8,7 @@ import { LAYOUTS } from "./game.js";
 import { saveSettings, loadMatch } from "./settings.js";
 import { VIEWS } from "./render/camera.js";
 import { Options } from "./options.js";
+import { Lobby } from "./lobby.js";
 
 const $ = (id) => document.getElementById(id);
 const DEG = 180 / Math.PI;
@@ -408,6 +409,7 @@ export class UI {
   /* ------------------------------------------------------ scoreboard */
 
   refresh() {
+    this.lobby?.paint();
     const { game } = this;
     const f = game.frame;
     const m = game.match;
@@ -547,8 +549,7 @@ export class UI {
     const { game } = this;
     const f = game.frame;
     const them = game.name(r.striker);
-    $("sheet-title").textContent = `${r.penalty} points to ${midName(game.name(f.player))}`;
-    $("sheet-text").textContent = r.freeBall
+    const text = r.freeBall
       ? "You are snookered, so you have a free ball: any ball can count as the ball on."
       : r.miss
         ? "A miss was called. You can have the balls put back where they were."
@@ -556,19 +557,41 @@ export class UI {
           ? "You would have the cue ball in hand in the D."
           : `Play from here, or make ${them === "You" ? "yourself" : them} play again.`;
     const label = { play: r.freeBall ? "Take the free ball" : "Play from here", again: `${them} plays again`, replace: "Put the balls back" };
+    this.sheet(`${r.penalty} points to ${midName(game.name(f.player))}`, text, r.choices.map((c) => [label[c], () => game.decide(c)]));
+  }
+  /** A question at the foot of the screen. @param {Array} acts  [label, what it does] */
+  sheet(title, text, acts) {
+    $("sheet-title").textContent = title;
+    $("sheet-text").textContent = text;
     $("sheet-acts").replaceChildren(
-      ...r.choices.map((c, i) => {
+      ...acts.map(([label, act], i) => {
         const b = document.createElement("button");
-        b.textContent = label[c];
+        b.textContent = label;
         if (!i) b.className = "go";
         b.onclick = () => {
-          $("sheet").hidden = true;
-          game.decide(c);
+          this.closeSheet();
+          act();
         };
         return b;
       })
     );
     $("sheet").hidden = false;
+  }
+  closeSheet() {
+    $("sheet").hidden = true;
+  }
+  closeOver() {
+    clearTimeout(this._overT);
+    $("over").hidden = true;
+    $("over-next").disabled = false;
+  }
+  /** One of the two is ready for the next frame. @param {boolean} mine */
+  waitReady(mine) {
+    const { game } = this;
+    const them = game.name(1 - game.match.seat);
+    $("over-next").disabled = mine;
+    if (mine) $("over-next").textContent = `Waiting for ${them}`;
+    else this.note(`${them} is ready`);
   }
 
   frameOver({ done, winner }) {
@@ -579,7 +602,9 @@ export class UI {
     $("over-title").textContent = done && match.bestOf > 1 ? `${who} ${verb} the match` : `${who} ${verb} the frame`;
     this.facts($("over-facts"), done && match.bestOf > 1);
     $("over-next").textContent = done ? "Play again" : "Next frame";
+    $("over-next").disabled = false;
     $("over-next").onclick = () => {
+      if (match.online) return game.nextFrame();
       $("over").hidden = true;
       if (done) game.newMatch({ mode: match.ai ? "ai" : "two", level: match.level, rival: match.rival, bestOf: match.bestOf, p1: match.names[0], p2: match.names[1] });
       else game.nextFrame();
@@ -588,7 +613,8 @@ export class UI {
       $("over").hidden = true;
       this.toMenu();
     };
-    setTimeout(() => ($("over").hidden = false), 1500);
+    clearTimeout(this._overT);
+    this._overT = setTimeout(() => ($("over").hidden = game.state !== "over"), 1500);
   }
 
   /**
@@ -642,9 +668,11 @@ export class UI {
       b.textContent = v;
       layout.append(b);
     }
+    this.lobby = new Lobby(this);
     const paint = () => {
       document.querySelectorAll(".opts").forEach((o) => (o.hidden = !o.dataset.for.split(" ").includes(s.mode)));
-      $("m-start").textContent = s.mode === "practice" ? "Start practice" : "Break off";
+      $("m-start").textContent = { practice: "Start practice", online: "Create a match" }[s.mode] ?? "Break off";
+      this.lobby.menu(s.mode === "online");
       const saved = loadMatch();
       $("m-resume").hidden = !saved;
       if (saved) $("m-saved").textContent = `${saved.match.names.join(" v ")}, ${saved.frame.scores.join("–")}`;
@@ -661,6 +689,7 @@ export class UI {
     }
     $("m-start").onclick = () => {
       this.sound.unlock();
+      if (s.mode === "online") return this.lobby.create();
       this.leaveMenu();
       if (s.mode === "practice") this.game.startPractice(this.layout);
       else this.game.newMatch(s);
@@ -705,6 +734,7 @@ export class UI {
   photograph() {
     const shots = {
       ai: { layout: "full", eye: [0.3, -0.5, 0.34], at: [0.9, -0.06, -0.09], fov: 40, white: [0.7, -0.1] },
+      online: { layout: "colours", eye: [1.98, 0.86, 0.62], at: [0.5, -0.1, -0.12], fov: 40, white: [0.92, 0.24], extra: { 1: [0.62, -0.32], 2: [1.02, -0.5] } },
       two: { layout: "full", eye: [-2.5, -1.75, 1.12], at: [-0.1, 0.05, -0.12], fov: 40, white: [-1.2, 0.12] },
       practice: { layout: "black", eye: [0.92, 0.22, 0.38], at: [1.46, -0.42, -0.14], fov: 42, white: [1.3, -0.3], extra: { 21: [1.56, -0.62], 1: [1.42, -0.5] } },
       resume: { layout: "colours", eye: [-1.62, 0.5, 0.36], at: [-1.0, 0.0, -0.12], fov: 42, white: [-1.2, 0.16] },
@@ -723,6 +753,8 @@ export class UI {
   }
   toMenu() {
     this.closePanels();
+    this.closeSheet();
+    this.closeOver();
     this.game.quit();
     $("menu").hidden = false;
     this.paintMenu();
@@ -734,7 +766,7 @@ export class UI {
     $("pause").hidden = !on;
     $("x-concede").hidden = !this.game.frame;
     $("x-rerack").hidden = !this.game.frame || !["aim", "decide"].includes(this.game.state);
-    $("x-quit").textContent = this.game.frame ? "Save and leave" : "Main menu";
+    $("x-quit").textContent = this.game.net ? "Leave for now" : this.game.frame ? "Save and leave" : "Main menu";
     if (on) this.facts($("pause-facts"));
     if (on) $("x-resume").focus({ preventScroll: true });
   }

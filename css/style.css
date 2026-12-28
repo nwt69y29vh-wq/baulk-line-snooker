@@ -226,9 +226,28 @@ h1 i{font-style:normal;font-weight:500;color:var(--dim)}
 .opts{display:grid;gap:4px;min-width:0}
 .opts.grow{overflow-x:auto;touch-action:pan-x;scrollbar-width:none}
 .opts>span,.opts>label{color:var(--dim);font:600 15px/1.1 var(--cond);padding-left:3px}
-.setup .go{margin-left:auto;min-height:56px;padding:6px clamp(20px,5vw,52px);font-size:27px;flex:none}
+.gos{margin-left:auto;display:flex;gap:8px;flex:none}
+.gos button{min-height:56px;padding:6px 18px;border-radius:7px;font:700 20px/1.1 var(--cond);white-space:nowrap}
+.gos button:not(.go){background:var(--lift2);box-shadow:inset 0 1px 0 rgba(255,255,255,.12)}
+.gos button:not(.go):active{background:#fff;color:var(--ink)}
+.setup .go{padding:6px clamp(20px,5vw,52px);font-size:27px}
+.gos:has(#m-join:not([hidden])) .go{padding:6px 22px;font-size:23px}
 .pair{display:flex;gap:6px}
 .pair input{width:clamp(96px,17vw,150px);min-height:46px;background:var(--well);border:0;box-shadow:inset 0 0 0 1px var(--line);border-radius:8px;padding:4px 12px;font-size:16px;user-select:text;-webkit-user-select:text}
+
+.lobby{width:min(620px,100%);background:var(--panel);border-radius:12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 20px 60px rgba(0,0,0,.6);padding:clamp(14px,4.6vh,26px) clamp(16px,4vw,32px);display:grid;gap:clamp(9px,3vh,16px)}
+.lobby h2{font-size:clamp(25px,8vh,34px)}
+#lob-made{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px}
+#lob-code{font:800 clamp(52px,19vh,84px)/1 var(--cond);letter-spacing:.04em;color:var(--gold);user-select:text;-webkit-user-select:text}
+#lob-join{display:flex;gap:10px}
+#lob-join input{flex:1 1 0;min-width:0;min-height:64px;background:var(--well);border:0;box-shadow:inset 0 0 0 1px var(--line);border-radius:8px;padding:4px 18px;font:800 38px/1 var(--cond);letter-spacing:.08em;text-transform:uppercase;user-select:text;-webkit-user-select:text}
+#lob-join input::placeholder{color:rgba(255,255,255,.16)}
+#lob-join .go{min-width:110px}
+.go:disabled{opacity:.45}
+#lob-say{color:var(--dim);font-size:17px;min-height:1.4em}
+#net{position:fixed;top:calc(var(--t) + 8px);left:calc(var(--l) + 54px);z-index:3;display:flex;align-items:center;gap:8px;max-width:min(330px,42vw);padding:6px 13px 6px 11px;border-radius:7px;background:var(--panel);font:600 16px/1.15 var(--cond);pointer-events:none}
+#net i{width:9px;height:9px;border-radius:50%;flex:none;background:var(--gold)}
+#net.good i{background:#58c777}#net.bad i{background:var(--foul)}
 
 .veil{position:fixed;inset:0;z-index:9;display:grid;place-items:center;padding:var(--t) var(--r) var(--b) var(--l);background:rgba(5,9,7,.8);overflow:auto;touch-action:pan-y}
 .veil.soft{background:linear-gradient(rgba(5,9,7,.15),rgba(5,9,7,.75) 60%)}
@@ -325,7 +344,7 @@ aside canvas{width:100%;height:100%;display:block}
   .tile b{font-size:29px}
   .tile[aria-checked=true] :is(b,span){background:none;color:#fff}.tile[aria-checked=true] b{padding-top:0}
   .tile[aria-checked=true]::after{background:linear-gradient(90deg,rgba(4,8,6,.82),transparent 75%)}
-  .setup{flex-direction:column;align-items:stretch}.setup .go{margin:0;width:100%}.pair input{width:50%}
+  .setup{flex-direction:column;align-items:stretch}.gos{margin:0}.gos button{flex:1 1 auto;padding:6px 10px!important}.pair input{width:50%}
   .split{grid-template-columns:minmax(0,1fr);gap:26px}.side-menu button{min-height:52px;font-size:20px}.split .facts{order:-1}.side-menu h2{display:none}
   .book{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
   .tabs{grid-auto-flow:column;grid-auto-columns:max-content;gap:2px;justify-content:space-between}.tabs button{padding:4px 8px;font-size:18px}
@@ -340,7 +359,7 @@ aside canvas{width:100%;height:100%;display:block}
   #hud:has(#rail .panel:not([hidden])) #corner{display:none}#rail:has(.panel:not([hidden])){top:var(--t)}#rail .panel{padding:5px;gap:5px}#rail:has(.panel:not([hidden])) #stack{grid-auto-rows:28px}
   #rail .col{gap:3px}.nudge{min-height:26px}#p-power small{display:none}#power-read{font-size:24px}#rail #p-aim{flex-basis:150px}
   #board{--bar:29px}.strip{height:19px}
-  .setup{min-height:0;gap:10px 12px}.setup .go{min-height:46px;font-size:23px}.seg button{min-height:36px;padding:4px 11px;font-size:17px}.pair input{min-height:42px}
+  .setup{min-height:0;gap:10px 12px}.gos button{min-height:46px;font-size:18px}.setup .go{font-size:21px}.seg button{min-height:36px;padding:4px 11px;font-size:17px}.pair input{min-height:42px}
   .tile span{font-size:14px;padding-bottom:9px}.tile :is(b,span){padding-left:11px;padding-right:8px}
   .top button{min-height:40px;padding:4px 12px}
   .tabs button{min-height:40px}.veil.sheet{gap:8px}.sheet .top h2{font-size:27px}
@@ -348,7 +367,8 @@ aside canvas{width:100%;height:100%;display:block}
   .fact b{font-size:18px}
 }
 @media (max-width:800px) and (orientation:landscape){
-  .setup{gap:8px 10px}.setup .seg{padding:2px}.setup .seg button{padding:4px 8px;font-size:17px}.setup .go{padding:6px clamp(12px,3vw,40px);font-size:23px}
+  .setup{gap:8px 10px}.setup .seg{padding:2px}.setup .seg button{padding:4px 8px;font-size:17px}.setup .go{padding:6px clamp(12px,3vw,40px);font-size:23px}.gos button{padding:6px 13px;font-size:18px}.gos:has(#m-join:not([hidden])) .go{padding:6px 14px;font-size:20px}.pair input{width:112px}
+  .tile b{font-size:22px}
 }
 @media (max-width:720px) and (orientation:landscape){
   .has-side{grid-template-columns:minmax(0,1fr) 132px;gap:12px}.has-side aside{height:min(210px,calc(100vh - 84px))}
