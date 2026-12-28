@@ -123,14 +123,14 @@ YOUNG = {
     "macrodetails/universal-male-young-averagemuscle-averageweight": 0.72, "macrodetails/universal-male-young-maxmuscle-averageweight": 0.28,
     "macrodetails/proportions/male-young-averagemuscle-averageweight-idealproportions": 0.8,
 }
-FIT = dict(torso__torso_scale_horiz_decr=0.15, torso__torso_vshape_incr=0.25, armslegs__l_upperarm_muscle_decr=0.35, armslegs__l_upperarm_shoulder_muscle_decr=0.35, armslegs__l_lowerarm_muscle_decr=0.2)
+FIT = dict(torso__torso_scale_horiz_decr=0.4, torso__torso_scale_depth_decr=0.15, torso__torso_vshape_incr=0.2, armslegs__l_upperarm_muscle_decr=0.85, armslegs__l_upperarm_shoulder_muscle_decr=0.85, armslegs__l_lowerarm_muscle_decr=0.5)
 HERO = dict(
     eyes__l_eye_scale_incr=1.0, eyes__l_eye_height1_incr=0.1, eyes__l_eye_height2_incr=0.2, eyes__l_eye_height3_incr=0.05, eyes__l_eye_bag_decr=1.0, eyes__l_eye_bag_in=0.6, eyes__l_eye_corner2_up=0.35, eyes__l_eye_eyefold_up=0.3,
     nose__nose_hump_decr=0.35, nose__nose_width1_decr=0.35, nose__nose_width2_decr=0.5, nose__nose_width3_decr=0.55, nose__nose_volume_decr=0.5, nose__nose_point_up=0.3, nose__nose_nostrils_width_decr=0.5, nose__nose_scale_vert_decr=0.35, nose__nose_scale_depth_decr=0.2, nose__nose_trans_up=0.1,
     mouth__mouth_trans_up=0.2, mouth__mouth_lowerlip_volume_incr=0.35, mouth__mouth_upperlip_volume_incr=0.15, mouth__mouth_laugh_lines_in=1.0, mouth__mouth_angles_down=0.1, mouth__mouth_scale_horiz_decr=0.15,
     cheek__l_cheek_bones_incr=0.4, cheek__l_cheek_volume_decr=0.1,
     chin__chin_width_incr=0.45, chin__chin_bones_incr=0.8, chin__chin_prominent_incr=0.4, chin__chin_cleft_decr=0.4,
-    head__head_age_decr=0.2, head__head_scale_vert_decr=0.1, neck__neck_scale_horiz_incr=0.25, neck__neck_scale_depth_incr=0.1, ears__l_ear_scale_incr=0.2,
+    head__head_age_decr=0.2, head__head_scale_vert_incr=0.12, head__head_scale_horiz_incr=0.3, head__head_scale_depth_incr=0.2, neck__neck_scale_horiz_incr=0.25, neck__neck_scale_depth_incr=0.1, ears__l_ear_scale_incr=0.2,
 )
 HEROES = {
     "jet": dict(head__head_round=0.15, chin__chin_width_incr=0.15),

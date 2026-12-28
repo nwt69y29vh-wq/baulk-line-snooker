@@ -6,6 +6,8 @@ import { CAST } from "./cast.js";
 import { Online, canLink, dropMatch, keptMatch, readCode, CODE_LENGTH } from "./net/online.js";
 
 const $ = (id) => document.getElementById(id);
+/** A copy of the game that was opened from disk has no address to send. */
+const WEB = location.protocol.startsWith("http");
 const spaced = (c) => `${c.slice(0, 3)} ${c.slice(3)}`.trim();
 
 export class Lobby {
@@ -86,6 +88,7 @@ export class Lobby {
     $("lob-code").textContent = spaced(this.code);
     $("lob-share").hidden = !navigator.share;
     $("lob-copy").className = navigator.share ? "" : "go";
+    $("lob-copy").textContent = WEB ? "Copy link" : "Copy code";
   }
   join(code = "") {
     this._open("Join a match", false);
@@ -219,10 +222,10 @@ export class Lobby {
     return u.href.replace(/index\.html/, "");
   }
   _share() {
-    navigator.share({ title: "Baulk Line Snooker", text: `Play me at snooker. The code is ${spaced(this.code)}.`, url: this._link }).catch(() => {});
+    navigator.share({ title: "Baulk Line Snooker", text: `Play me at snooker. The code is ${spaced(this.code)}.`, ...(WEB && { url: this._link }) }).catch(() => {});
   }
   _copy() {
-    navigator.clipboard?.writeText(this._link).then(
+    navigator.clipboard?.writeText(WEB ? this._link : this.code).then(
       () => this._say("Copied. Send it to your friend, and keep the game open."),
       () => this._say(`Tell your friend the code: ${spaced(this.code)}`)
     );
