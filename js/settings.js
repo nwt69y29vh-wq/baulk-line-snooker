@@ -35,6 +35,7 @@ export const DEFAULTS = {
   vibrate: true,
 
   /* player */
+  who: "reid", // reid | jet | cass, or me: as dressed below
   arms: "full", // full | faint | off: your own arms and hands
   hand: "right",
   skin: "tan",
@@ -57,6 +58,7 @@ export const DEFAULTS = {
 
   mode: "ai",
   level: "league",
+  rival: "jet", // reid | jet | cass | house
   bestOf: 3,
   p1: "Player 1",
   p2: "Player 2",
@@ -64,7 +66,7 @@ export const DEFAULTS = {
   rev: 4,
 };
 /** What belongs to the menus and the match rather than to a settings page. */
-const NOT_PREFERENCES = ["mode", "level", "bestOf", "p1", "p2", "hints", "rev"];
+const NOT_PREFERENCES = ["mode", "level", "rival", "bestOf", "p1", "p2", "hints", "rev"];
 
 const read = (k) => {
   try {

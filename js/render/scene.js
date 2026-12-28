@@ -371,7 +371,7 @@ export class View {
     const rods = Array.from({ length: 8 }, (_, i) => i);
     rods.forEach((i) => setRod(i, null));
     const wide = canvas.width / canvas.height;
-    this.photograph(canvas, { eye: [0.7, -0.75, 0.72], at: [-2.4, 0.03, wide > 1.1 ? 0.6 : 0.38], fov: wide > 1.1 ? 15.5 : 21 });
+    this.photograph(canvas, { eye: [0.7, -0.75, 0.72], at: [-2.4, 0.03, wide > 1.1 ? 0.64 : 0.45], fov: wide > 1.1 ? 15.5 : 21 });
     for (const [c, v] of kept) c.visible = v;
     p.group.visible = p.stand.visible = false;
     p.update(0, null);

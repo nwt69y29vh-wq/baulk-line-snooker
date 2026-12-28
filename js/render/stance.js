@@ -161,6 +161,42 @@ export function sideways(pose, form, tip, way, a, b, room, side) {
   return [left[0] * push, left[1] * push, 0];
 }
 
+/** How deep a point is in a limb from a to b, so thick at its ends. */
+const deepIn = (p, a, b, ra, rb) => {
+  const d = sub(b, a);
+  const t = clamp(dot(sub(p, a), d) / (dot(d, d) || 1), 0, 1);
+  return mix(ra, rb, t) - len(sub(p, add(a, d, t)));
+};
+/**
+ * How deep a stick is in the person who carries it, added up along it.
+ * @param {object} seen  what `bones` returned for this pose
+ * @param {object} arms  what it was given
+ * @param {object} stick  tip, way, from, to, r; `hold`, where along it the hand
+ *   is, and `side`, whose hand
+ */
+export function tangle(pose, form, seen, arms, { tip, way, from, to, r, hold, side }) {
+  const Rh = facing(...pose.hip);
+  const Rc = facing(...pose.back);
+  const t = trunk(pose.hips, Rh, Rc);
+  let sum = 0;
+  for (let s = from; s <= to; s += 0.06) {
+    const p = add(tip, way, -s);
+    let d = within(p, r + 0.008, pose.hips, Rh, t, Rc, form);
+    d = Math.max(d, 0.125 + r - len(sub(p, add(seen.head, [0.01, 0, 0.07]))));
+    for (const k of "LR") {
+      const own = k === side ? 0.35 + 0.65 * smooth3((Math.abs(s - hold) - 0.01) / 0.04) : 1;
+      if (own) d = Math.max(d, (r + deepIn(p, seen["elbow" + k], arms["wrist" + k], 0.068, 0.05)) * own);
+      d = Math.max(d, r + deepIn(p, seen["shoulder" + k], seen["elbow" + k], 0.076, 0.068));
+      const i = k === "L" ? 0 : 1;
+      const hip = add(pose.hips, turn(Rh, sub(at["thigh" + k], at.hips)));
+      d = Math.max(d, r + deepIn(p, hip, seen["knee" + k], 0.1, 0.078), r + deepIn(p, seen["knee" + k], pose.feet[i], 0.078, 0.066));
+    }
+    sum += Math.max(0, d);
+  }
+  return sum;
+}
+const smooth3 = (k) => ((k = clamp(k, 0, 1)), k * k * (3 - 2 * k));
+
 /** Room for the cue itself and a sleeve's crease, and for the hand round it. */
 const CUE_ROOM = 0.024;
 const HAND_ROOM = 0.052;
@@ -277,11 +313,14 @@ export function solve(w) {
     starts.push([x, y, hz - 0.06, way, 0.75, 0, way * 0.7, w.low, 0.2, 0, 0.01, elbow ? 0 : clamp(y, -0.5, 0.5)]);
   }
   let best = null;
+  // Only a little different from the last time: go on from there.
+  const { last } = w;
+  if (last) starts.unshift(last.v);
   for (const s of starts) {
-    const v = descend(cost, r, s);
+    const v = descend(cost, r, s.slice());
     const c = cost(v);
     if (!best || c < best.c) best = { v, c };
-    if (best.c < 0.032) break;
+    if (best.c < (last ? Math.max(0.032, last.c * 1.5 + 0.03) : 0.032)) break;
   }
   const [hx, hy, , ha, hb, hc, ca, cb, cc, ex, ez, eyeY] = best.v;
   if (w.trace) {
@@ -295,6 +334,7 @@ export function solve(w) {
     back: [ca, cb, cc],
     look: [-eyeY * 0.6, 1.33, 0],
     way: ha,
+    solved: best,
   };
   const eyes = [eyeX - ex, eyeY, cue(eyeX - ex) + w.lift + ez];
   const head = sub(eyes, turn(facing(...pose.look), EYES));
@@ -308,34 +348,52 @@ function descend(cost, r, v) {
   const n = v.length;
   let lambda = 0.01;
   let c = cost(v);
+  const J = Array.from({ length: n }, () => new Float64Array(r.length));
+  const A = Array.from({ length: n }, () => new Float64Array(n));
+  const g = new Float64Array(n);
+  let slow = 0;
   for (let it = 0; it < 26; it++) {
-    const r0 = r.slice();
-    const J = [];
+    const r0 = Float64Array.from(r);
+    const rows = r0.length;
     for (let j = 0; j < n; j++) {
-      const u = v.slice();
-      u[j] += 1e-4;
-      cost(u);
-      J.push(r.map((x, i) => (x - r0[i]) / 1e-4));
+      const kept = v[j];
+      v[j] += 1e-4;
+      cost(v);
+      v[j] = kept;
+      const a = J[j];
+      for (let i = 0; i < rows; i++) a[i] = (r[i] - r0[i]) * 1e4;
     }
-    const A = J.map((a) => J.map((b) => a.reduce((s, x, i) => s + x * b[i], 0)));
-    const g = J.map((a) => a.reduce((s, x, i) => s + x * r0[i], 0));
+    for (let j = 0; j < n; j++) {
+      const a = J[j];
+      for (let k = 0; k <= j; k++) {
+        const b = J[k];
+        let x = 0;
+        for (let i = 0; i < rows; i++) x += a[i] * b[i];
+        A[j][k] = A[k][j] = x;
+      }
+      let x = 0;
+      for (let i = 0; i < rows; i++) x += a[i] * r0[i];
+      g[j] = x;
+    }
     let better = false;
+    let gain = 0;
     for (let t = 0; t < 5 && !better; t++) {
-      const d = linear(A.map((row, i) => row.map((x, j) => (i === j ? x * (1 + lambda) + 1e-6 : x))), g);
+      const d = linear(A.map((row, i) => Array.from(row, (x, j) => (i === j ? x * (1 + lambda) + 1e-6 : x))), Array.from(g));
       const size = Math.max(...d.map(Math.abs));
       const k = size > 0.35 ? 0.35 / size : 1;
       const u = v.map((x, i) => x - d[i] * k);
       const cu = cost(u);
       if (cu < c) {
         better = true;
-        const gain = c - cu;
+        gain = c - cu;
         v = u;
         c = cu;
         lambda = Math.max(1e-5, lambda * 0.3);
-        if (gain < 1e-6) return v;
       } else lambda *= 6;
     }
-    if (!better) break;
+    // Further steps would move nobody by a millimetre.
+    slow = gain < 2e-4 + c * 2e-3 ? slow + 1 : 0;
+    if (!better || slow > 1 || gain < 1e-6) break;
     cost(v);
   }
   return v;

@@ -27,6 +27,7 @@ import { FEATHER, feather, planStroke, waiting } from "./stroke.js";
 import { Predictor } from "./predict.js";
 import { saveMatch, loadMatch } from "./settings.js";
 import { Wear } from "./wear.js";
+import { CAST, dress, dressed, other } from "./cast.js";
 
 const { R } = BALL;
 /** Seconds after the strike before the picture goes to the main camera. */
@@ -123,7 +124,7 @@ export class Game {
     this.sim.muRoll = TABLE_SPEEDS[s.speed].muRoll;
     this.sound.setMix({ master: s.volume, balls: s.volBalls, cue: s.volCue, crowd: s.volCrowd, ambient: s.volAmbient });
     this.view.balls.spotted = s.spots;
-    this.view.arms.configure(s);
+    this.view.arms.configure({ ...s, ...dress(s) });
     if (this.frame) this.frame.missRule = s.miss;
     this.view.crowd.lively = s.crowd && s.quality !== "low" && !matchMedia("(prefers-reduced-motion:reduce)").matches;
     this.view.guides.configure(s);
@@ -146,11 +147,13 @@ export class Game {
 
   newMatch(opts) {
     this.practice = null;
+    const rival = other(opts.rival, this.settings.who);
     this.match = {
       ai: opts.mode === "ai",
       level: opts.level,
       bestOf: opts.bestOf,
-      names: opts.mode === "ai" ? ["You", "Computer"] : [opts.p1 || "Player 1", opts.p2 || "Player 2"],
+      rival, // who the other one is
+      names: opts.mode === "ai" ? ["You", CAST[rival]?.name ?? "Computer"] : [opts.p1 || "Player 1", opts.p2 || "Player 2"],
       frames: [0, 0],
       best: [0, 0],
       tally: blankTally(),
@@ -628,17 +631,12 @@ export class Game {
 
   /** What you wear, for the television and for your portrait. */
   myOutfit() {
-    const { skin, shirt, hand, vest, hair } = this.settings;
-    return { skin, shirt, hand, vest, hair: hair === "auto" ? (skin === "fair" ? "brown" : "dark") : hair, build: "you" };
+    return dress(this.settings);
   }
   _outfit(i) {
     if (i === 0) return this.myOutfit();
-    const other = {
-      club: { skin: "tan", hair: "grey", vest: "green", build: "club" },
-      league: { skin: "fair", hair: "fair", vest: "burgundy", build: "league" },
-      pro: { skin: "brown", hair: "dark", vest: "grey", build: "pro" },
-    };
-    return { shirt: "white", hand: "right", ...(other[this.match.ai ? this.match.level : "league"] ?? other.league) };
+    // Somebody may have become them since the match began.
+    return dressed(other(this.match.rival, this.settings.who), this.match.ai ? this.match.level : "league");
   }
 
   /** Down for the shot; up again, and watching, once it is played. */

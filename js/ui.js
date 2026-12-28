@@ -581,7 +581,7 @@ export class UI {
     $("over-next").textContent = done ? "Play again" : "Next frame";
     $("over-next").onclick = () => {
       $("over").hidden = true;
-      if (done) game.newMatch({ mode: match.ai ? "ai" : "two", level: match.level, bestOf: match.bestOf, p1: match.names[0], p2: match.names[1] });
+      if (done) game.newMatch({ mode: match.ai ? "ai" : "two", level: match.level, rival: match.rival, bestOf: match.bestOf, p1: match.names[0], p2: match.names[1] });
       else game.nextFrame();
     };
     $("over-menu").onclick = () => {
@@ -652,6 +652,7 @@ export class UI {
     this.paintMenu = paint;
     choice($("m-mode"), () => s.mode, (v) => ((s.mode = v), this.save(), paint()));
     choice($("m-level"), () => s.level, (v) => ((s.level = v), this.save()));
+    choice($("m-rival"), () => s.rival, (v) => ((s.rival = v), this.save()));
     choice($("m-frames"), () => s.bestOf, (v) => ((s.bestOf = Number(v)), this.save()));
     choice(layout, () => this.layout, (v) => (this.layout = v));
     for (const [id, k] of [["n1", "p1"], ["n2", "p2"]]) {

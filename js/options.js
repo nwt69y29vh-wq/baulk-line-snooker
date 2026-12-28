@@ -5,6 +5,7 @@
  */
 import { DEFAULTS, resetSettings } from "./settings.js";
 import { SKINS, SHIRTS } from "./render/arms.js";
+import { CAST } from "./cast.js";
 
 const $ = (id) => document.getElementById(id);
 const pct = (v) => `${Math.round(v * 100)}%`;
@@ -76,6 +77,7 @@ const PAGES = [
     title: "Player",
     side: "portrait",
     rows: [
+      ["seg", "who", "You are", { me: "Dressed as you like, below", reid: "White shirt, black waistcoat", jet: "All in black", cass: "White shirt, and the curls" }, [...Object.entries(CAST).map(([k, c]) => [k, c.name]), ["me", "Custom"]]],
       ["seg", "arms", "Your arms", { full: "Your own arms and hands as you play", faint: "See-through, so nothing is hidden", off: "Only the cue" }, [["full", "Full"], ["faint", "Faint"], ["off", "Off"]]],
       ["seg", "hand", "Cue hand", "The hand that holds the butt", [["left", "Left"], ["right", "Right"]]],
       ["swatch", "skin", "Skin", "", swatches(SKINS)],
@@ -127,7 +129,12 @@ export class Options {
       tab.onclick = () => this.turn(i);
       tabs.append(tab);
       const rows = make("div", "rows");
-      for (const r of p.rows) rows.append(this[`_${r[0]}`](...r.slice(1)));
+      for (const r of p.rows) {
+        const row = this[`_${r[0]}`](...r.slice(1));
+        rows.append(row);
+        // Your own clothes, only while you wear them.
+        if (r[0] === "swatch") this.paints.push(() => (row.hidden = this.s.who !== "me"));
+      }
       if (p.side) {
         const side = make("aside");
         const c = make("canvas");

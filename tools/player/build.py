@@ -116,8 +116,30 @@ OTHERS = {
         dict(mouth__mouth_upperlip_volume_incr=0.2),
     ),
 }
+# Three young players, drawn a little larger than life: big dark eyes under
+# strong brows, a clean jaw, a long neck and an athlete's back.
+YOUNG = {
+    "macrodetails/caucasian-male-young": 1.0,
+    "macrodetails/universal-male-young-averagemuscle-averageweight": 0.72, "macrodetails/universal-male-young-maxmuscle-averageweight": 0.28,
+    "macrodetails/proportions/male-young-averagemuscle-averageweight-idealproportions": 0.8,
+}
+FIT = dict(torso__torso_scale_horiz_decr=0.15, torso__torso_vshape_incr=0.25, armslegs__l_upperarm_muscle_decr=0.35, armslegs__l_upperarm_shoulder_muscle_decr=0.35, armslegs__l_lowerarm_muscle_decr=0.2)
+HERO = dict(
+    eyes__l_eye_scale_incr=1.0, eyes__l_eye_height1_incr=0.1, eyes__l_eye_height2_incr=0.2, eyes__l_eye_height3_incr=0.05, eyes__l_eye_bag_decr=1.0, eyes__l_eye_bag_in=0.6, eyes__l_eye_corner2_up=0.35, eyes__l_eye_eyefold_up=0.3,
+    nose__nose_hump_decr=0.35, nose__nose_width1_decr=0.35, nose__nose_width2_decr=0.5, nose__nose_width3_decr=0.55, nose__nose_volume_decr=0.5, nose__nose_point_up=0.3, nose__nose_nostrils_width_decr=0.5, nose__nose_scale_vert_decr=0.35, nose__nose_scale_depth_decr=0.2, nose__nose_trans_up=0.1,
+    mouth__mouth_trans_up=0.2, mouth__mouth_lowerlip_volume_incr=0.35, mouth__mouth_upperlip_volume_incr=0.15, mouth__mouth_laugh_lines_in=1.0, mouth__mouth_angles_down=0.1, mouth__mouth_scale_horiz_decr=0.15,
+    cheek__l_cheek_bones_incr=0.4, cheek__l_cheek_volume_decr=0.1,
+    chin__chin_width_incr=0.45, chin__chin_bones_incr=0.8, chin__chin_prominent_incr=0.4, chin__chin_cleft_decr=0.4,
+    head__head_age_decr=0.2, head__head_scale_vert_decr=0.1, neck__neck_scale_horiz_incr=0.25, neck__neck_scale_depth_incr=0.1, ears__l_ear_scale_incr=0.2,
+)
+HEROES = {
+    "jet": dict(head__head_round=0.15, chin__chin_width_incr=0.15),
+    "reid": dict(head__head_rectangular=0.3, chin__chin_height_incr=0.25, nose__nose_scale_vert_incr=0.2, cheek__l_cheek_volume_decr=0.2),
+    "cass": dict(eyes__l_eye_height2_incr=-0.2, eyes__l_eye_scale_incr=-0.15, chin__chin_height_incr=0.2, mouth__mouth_lowerlip_volume_incr=0.25, mouth__mouth_upperlip_volume_incr=0.25, cheek__l_cheek_bones_incr=0.25, head__head_oval=0.3),
+}
 RAW = V.copy()
 bodies = {k: person(m, TRIM, FACE, d) for k, (m, d) in OTHERS.items()}
+bodies |= {k: person(YOUNG, FIT, HERO, d) for k, d in HEROES.items()}
 person(BASE, TRIM, FACE)
 
 quads = {}
@@ -478,7 +500,7 @@ ease(c, 0.017 + 0.007 * step(c.p[:, 2], 1.12, 1.0) + 0.004 * step(c.p[:, 2], 1.3
 p = c.p
 front = step(p[:, 0], -0.01, 0.04)
 y = np.abs(p[:, 1])
-f = y - front * np.interp(p[:, 2], [1.13, 1.42, 1.5], [0.0, 0.085, 0.098])  # the V
+f = y - front * np.interp(p[:, 2], [1.2, 1.43, 1.5], [0.0, 0.08, 0.096])  # the V
 f = np.minimum(f + (1 - front), np.maximum(np.minimum(np.hypot(p[:, 0] - 0.01, y) - 0.086, 1.545 - p[:, 2]), 1.45 - p[:, 2]))  # back of the neck
 hole = np.hypot((p[:, 2] - 1.39) / 0.128, (p[:, 0] + 0.005) / 0.1) - 1
 f = np.minimum(f, np.maximum(hole * 0.1, 0.128 - y))
@@ -702,7 +724,7 @@ def follow(c, d):
     if c is head_:
         return d[c.src]
     if c.mat == EYE:
-        return np.tile(d[sorted({i for f in quads["helper-l-eye" if c.p[:, 1].mean() > 0 else "helper-r-eye"] for i in f})].mean(0), (len(c.p), 1))
+        return d[c.src]
     near = NEAR
     if c.mat == TIE:  # stiff
         k = np.linalg.norm(P0[near] - c.p.mean(0), axis=1).argsort()[:12]

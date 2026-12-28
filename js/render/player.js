@@ -13,9 +13,10 @@ import { setRod, surface } from "./lighting.js";
 import { reliefTexture } from "./textures.js";
 import { ANGLES, Hand, WRIST } from "./hands.js";
 import { BRIDGE, POSES, bridgeFor, GRIP, GRIP_FRAME, GRIP_WRIST, HANG, SHIRTS, SKINS, frame, join, through } from "./arms.js";
-import { EDGE, GIRTH, GROUND, HIP, add, blend, bones, idle, len, lerp, rise, sideways, solve, sub, unit } from "./stance.js";
+import { EDGE, GIRTH, GROUND, HIP, add, blend, bones, idle, len, lerp, rise, sideways, solve, sub, tangle, unit } from "./stance.js";
 import { Walk } from "./walk.js";
 import { Hair } from "./hair.js";
+import { Locks, STYLES } from "./locks.js";
 import { Rest, RESTS, SETS, chooseRest } from "./rest.js";
 import { LEGS, LEG_R, SETTLE_GLSL, ahead, clearAt, slopeFor, solidAt } from "./lie.js";
 import data from "./player-data.js";
@@ -317,19 +318,19 @@ const BODY = `
     // A close shave still shows, dot by dot from near by.
     float jaw = (1. - smoothstep(1.604, 1.63, q.z)) * smoothstep(.05, .085, q.x) * smoothstep(1.535, 1.555, q.z) * (1. - lips);
     float lip2 = exp(-pow((q.z - 1.612) / .007, 2.)) * smoothstep(.13, .15, q.x) * (1. - smoothstep(.022, .032, side));
-    float beard = max(jaw, lip2 * .8);
+    float beard = max(jaw, lip2 * .8) * (1. - uBold);
     base = mix(base, base * vec3(.78, .8, .83), beard * (.42 + near * (smoothstep(.5, .72, t3.z) - .3) * .8));
     // Lips.
     base = mix(base, base * vec3(.9, .6, .58), smoothstep(.12, .6, lips) * .7);
     // Brows: short hairs that lie outward, thickest nearest the nose.
     float bx = clamp((side - .013) / .042, 0., 1.);
-    float bz = 1.6965 + .0052 * sin(bx * 2.6) - .0045 * bx * bx;
-    float thick = mix(.0047, .0016, bx * bx);
+    float bz = mix(1.6965 + .0052 * sin(bx * 2.6) - .0045 * bx * bx, 1.6935 + .0088 * bx - .0098 * bx * bx * bx * bx, uBold);
+    float thick = mix(mix(.0047, .0016, bx * bx), mix(.0066, .0024, bx * bx * bx), uBold);
     vec2 strand = vec2((q.z - bz) * 620. - side * 210., side * 90. + q.z * 120.);
     float hairs = texture2D(uRelief, strand * vec2(.11, .025)).z;
     float brow = 1. - smoothstep(.35, 1.35, abs(q.z - bz) / thick + (hairs - .5) * 1.7 * near);
-    brow *= smoothstep(.0105, .017, side) * (1. - smoothstep(.052, .061, side)) * face;
-    base = mix(base, uHair * (.55 + .7 * hairs), brow * .82);
+    brow *= smoothstep(.0105, mix(.017, .0125, uBold), side) * (1. - smoothstep(.052, .061, side)) * face;
+    base = mix(base, uHair * mix(.55 + .7 * hairs, .22 + .25 * hairs, uBold), brow * mix(.82, .97, uBold));
     // Lashes: a dark edge where the upper lid meets the eye.
     vec3 ball = vec3(${f([data.eye[0], data.eye[1], data.eye[2]])});
     float rim = length(vec3(q.x, side, q.z) - ball);
@@ -343,8 +344,10 @@ const BODY = `
     float h = smoothstep(.04, .62, DATA.z + (edge - .5) * .62 * smoothstep(.0, .2, DATA.z));
     h *= 1. - uThin * smoothstep(.055, .105, q.x) * smoothstep(.018, .05, side);
     h *= 1. - .1 * uThin;
-    vec3 crop = uHair * (.3 + .5 * st * s2 + .2 * s2);
-    h *= .82;
+    // Long hair (locks.js): nothing of the skin may show between the locks.
+    h = mix(h, smoothstep(.02, .16, DATA.z) * 1.2, uBold);
+    vec3 crop = uHair * (1. - .55 * uBold) * (.3 + .5 * st * s2 + .2 * s2);
+    h *= mix(.82, 1., uBold);
     base = mix(base, crop, h);
     // Pores, and fine lines across the brow and beside the eyes.
     vec3 A = normalize(cross(vec3(0., 0., 1.), N) + 1e-4), B = cross(N, A);
@@ -368,10 +371,13 @@ const BODY = `
     vec3 e = normalize(q - c);
     float a = length(vec2(e.y - sign(q.y) * .03, e.z - uGaze));
     float ang = atan(e.z - uGaze, e.y - sign(q.y) * .03);
-    vec3 base = mix(vec3(.46, .4, .37), vec3(.6, .57, .55), smoothstep(.75, .4, a));
+    vec3 base = mix(vec3(.46, .4, .37), vec3(.6, .57, .55), smoothstep(.75, .4, a)) * (1. + .15 * uBold);
     // Iris: a dark ring outside, fibres toward the pupil.
     float fibre = .7 + .5 * texture2D(uRelief, vec2(ang * 1.6, a * 1.2)).z;
     vec3 iris = mix(vec3(.16, .12, .075), vec3(.05, .036, .024), smoothstep(.3, .45, a)) * fibre;
+    // Dark brown, lighter below where the light comes through.
+    iris = mix(iris, mix(vec3(.035, .018, .01), vec3(.2, .095, .045), smoothstep(.1, -.4, e.z - uGaze)) * fibre * smoothstep(.56, .42, a), uBold);
+    a -= .06 * uBold;
     base = mix(base, iris, 1. - smoothstep(.41, .47, a));
     base = mix(base, vec3(.006), 1. - smoothstep(.17, .21, a));
     // The lid throws a shadow on the top of the eye.
@@ -419,19 +425,28 @@ const BODY = `
     vec2 g = (c1.xy - .5) * (vest ? (back ? .2 : .42) : wool ? .5 : .0);
     vec3 T = normalize(cross(vec3(0., 0., 1.), N) + 1e-4), B = cross(N, T);
     vec3 n = normalize(N + (T * g.x + B * g.y));
+    float buckle = 0.;
     vec3 base = vest ? (back ? uVest * .8 : uVest) : wool ? vec3(.0135, .0135, .0155) : shoe ? vec3(.006) : vec3(.01, .01, .012);
     base *= .86 + .28 * fine.z;
     if (vest && !back) {
       // Front edge, buttons and welt pockets.
-      base *= 1. - .55 * exp(-pow((q.y - .012) / .0016, 2.)) * step(q.z, 1.145);
-      vec2 b = vec2(q.y + .002, mod(q.z - 1.005, .042) - .021);
-      float on = step(1.005, q.z) * step(q.z, 1.131);
+      base *= 1. - .55 * exp(-pow((q.y - .012) / .0016, 2.)) * step(q.z, 1.21);
+      vec2 b = vec2(q.y + .002, mod(q.z - 1.002, .046) - .023);
+      float on = step(1.002, q.z) * step(q.z, 1.186);
       float disc = length(b);
       base = mix(base, vec3(.03), on * (1. - smoothstep(.0058, .0068, disc)));
       vec2 pk = vec2(abs(side - .098) - .042, q.z - 1.062 - (side - .098) * .16);
       base *= 1. - .6 * step(pk.x, 0.) * (exp(-pow(pk.y / .0013, 2.)) + .6 * exp(-pow((pk.y - .017) / .001, 2.)));
     }
-    if (back) base *= 1. - .35 * exp(-pow(q.y / .0014, 2.));
+    if (back) {
+      // Centre seam, and a strap with a buckle.
+      base *= 1. - .35 * exp(-pow(q.y / .0014, 2.));
+      float strap = abs(q.z - 1.062) - .0095;
+      base *= 1. - .55 * exp(-pow(strap / .0011, 2.)) * step(side, .13);
+      vec2 bk = abs(vec2(q.y, q.z - 1.062)) - vec2(.0145, .0125);
+      float rim = max(bk.x, bk.y);
+      buckle = smoothstep(.0008, -.0004, abs(rim) - .0019);
+    }
     if (wool) base *= 1. + .5 * exp(-pow(q.x / .004, 2.)) * smoothstep(.35, .9, wr.y);
     float t = clamp((dot(n, l) + .25) / 1.25, 0., 1.);
     float sh = mix(.4, 1., SH) * lit * mix(.4, 1., ao);
@@ -440,13 +455,19 @@ const BODY = `
     vec3 r = reflect(-V, n);
     float sheen = shoe ? glint(P, r, .12) * 3.5 : mat > 5.5 ? glint(P, r, .55) * 1.5 : back ? glint(P, r, .8) * .55 : glint(P, r, 1.) * .35;
     col += F * sheen * sh * LAMP;
+    col = mix(col, vec3(.3) * glint(P, r, .25) * 3. * LAMP + vec3(.05), buckle);
     col += (base * .9 + .0025) * pow(1. - max(dot(n, V), 0.), 3.) * (L.z * .6 + .1) * lit;
   }`;
 
 /* ------------------------------------------------------------ the person */
 
-export const VESTS = { navy: "#1c2a4a", burgundy: "#4d1622", black: "#191a1e", grey: "#4a4d55", green: "#17382c" };
-export const HAIRS = { dark: "#1d1511", brown: "#4a2f1d", fair: "#8a6237", grey: "#77736d" };
+export const VESTS = { navy: "#1c2a4a", burgundy: "#4d1622", black: "#191a1e", coal: "#2b2c31", grey: "#4a4d55", green: "#17382c" };
+export const HAIRS = { jet: "#3a251f", reid: "#432b20", cass: "#5e4533", dark: "#1d1511", brown: "#4a2f1d", fair: "#8a6237", grey: "#77736d" };
+
+/** A direction turned about the upright. */
+const yawed = ([x, y, z], a) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a), z];
+/** Ways of bringing a stick down beside the body: turned, and held further out. */
+const ARCS = [[0, 0], [0.3, 0], [-0.3, 0], [0, 0.1], [0.3, 0.1], [-0.3, 0.1], [0.6, 0], [-0.6, 0], [0, -0.09], [0.3, -0.09], [-0.3, -0.09], [0, 0.2], [0.6, 0.16], [-0.6, 0.16], [0.95, 0.08], [-0.95, 0.08]];
 
 const HOLD = 1.18;
 const ELBOW = 0.335; // from the cue up to the elbow
@@ -491,6 +512,7 @@ export class Player {
     this.low = { value: 1 };
     this.gaze = { value: 0.25 };
     this.blink = { value: 0 };
+    this.bold = { value: 0 }; // strong brows, big dark eyes, smooth skin
     this.thin = { value: 0 }; // how far the hair has gone back at the temples
     this.colours = { uSkin: { value: new THREE.Color() }, uHair: { value: new THREE.Color() }, uShirt: { value: new THREE.Color() }, uVest: { value: new THREE.Color() } };
     this.uBone = { value: Array.from({ length: COUNT * 3 }, () => new THREE.Vector4()) };
@@ -499,13 +521,14 @@ export class Player {
       rods: 1,
       data: true,
       pars: `${DETAIL}
-uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, uThin;\nuniform sampler2D uRelief;\nvarying vec3 vR;`,
+uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, uThin, uBold;\nuniform sampler2D uRelief;\nvarying vec3 vR;`,
       shade: BODY,
-      uniforms: { ...this.colours, uShow: this.show, uLow: this.low, uGaze: this.gaze, uBlink: this.blink, uThin: this.thin, uBone: this.uBone, uRelief: { value: reliefTexture() } },
+      uniforms: { ...this.colours, uShow: this.show, uLow: this.low, uGaze: this.gaze, uBlink: this.blink, uThin: this.thin, uBold: this.bold, uBone: this.uBone, uRelief: { value: reliefTexture() } },
       move: MOVE,
       side: THREE.DoubleSide,
     });
     this.hair = new Hair({ uHair: this.colours.uHair, uShow: this.show, uBone: this.uBone });
+    this.locks = new Locks({ uHair: this.colours.uHair, uShow: this.show, uBone: this.uBone });
     this.bridge = new Hand(1);
     this.grip = new Hand(1);
     this.hands = [this.bridge, this.grip];
@@ -531,8 +554,8 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     this.mesh = new THREE.Mesh(shapeOf(this.build, out), this.material);
     this.mesh.frustumCulled = false;
     this.mesh.matrixAutoUpdate = false;
-    this.mesh.add(this.hair.mesh);
-    this.hair.cut(this.build);
+    this.mesh.add(this.hair.mesh, this.locks.mesh);
+    this._cut();
     this.group.add(this.mesh, this.bridge.mesh, this.grip.mesh);
     this._things();
     this._ground();
@@ -587,15 +610,21 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     this.build = o.build && o.build !== "you" ? o.build : o.skin === "dark" ? "deep" : "you";
     if (this.mesh) {
       this.mesh.geometry = shapeOf(this.build);
-      this.hair.cut(this.build);
+      this._cut();
     }
     this.thin.value = this.build === "club" ? 1 : 0;
+    this.bold.value = STYLES[this.build] ? 1 : 0;
     this.natural = o.hand === "left" ? -1 : 1;
     this._hand(this.natural);
     for (const h of this.hands) {
       h.material.color.set(skin);
       h.deep.value = o.skin === "dark" ? 0.8 : o.skin === "brown" ? 0.45 : 0;
     }
+  }
+  _cut() {
+    const long = this.locks.cut(this.build);
+    this.hair.cut(this.build);
+    this.hair.mesh.visible = !long;
   }
   /** Which hand holds the butt: 1 right, -1 left. */
   _hand(m) {
@@ -627,10 +656,14 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
    */
   _fit(st, pose) {
     const [chin, throat, girth] = STOUT[this.build] ?? [0, 0, 0];
-    const o = { chin, throat, girth, fat: 0, leg: 0, rod: 0 };
+    const o = { chin, throat, girth, fat: 0, leg: 0, rod: 0, last: null };
     let least = Infinity;
+    const began = performance.now();
     for (let i = 0; i < (this.distant ? 2 : 7); i++) {
+      // A slow phone makes do with fewer rounds.
+      if (i > 1 && performance.now() - began > 60) break;
       const down = pose(o);
+      o.last = down.solved;
       if (!this.mesh || down.strain > 1.1) {
         if (least === Infinity) st.down = down;
         break;
@@ -729,6 +762,8 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
         const [A, B, C] = [index[i] * 3, index[i + 1] * 3, index[i + 2] * 3];
         const s = (flat[A + 2] + flat[B + 2] + flat[C + 2]) / 3;
         if (s < a || s > b) continue;
+        const [xa, xb, xc, ya, yb, yc] = [flat[A], flat[B], flat[C], flat[A + 1], flat[B + 1], flat[C + 1]];
+        if ((xa > r && xb > r && xc > r) || (xa < -r && xb < -r && xc < -r) || (ya > r && yb > r && yc > r) || (ya < -r && yb < -r && yc < -r)) continue;
         // Does its middle, or any side of it, go through this triangle?
         for (const [u, w] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r], [c, c], [-c, c], [c, -c], [-c, -c]]) {
           const e = (p1, p2) => (flat[p2] - flat[p1]) * (w - flat[p1 + 1]) - (flat[p2 + 1] - flat[p1 + 1]) * (u - flat[p1]);
@@ -819,6 +854,7 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     const [ca, sa] = [Math.cos(angle), Math.sin(angle)];
     this._hand(m);
     this.st = st;
+    this._ease(st);
     // From the main camera, somebody at the black end would hide the table.
     const [hx, hy] = [X(...st.up.hips), Y(...st.up.hips)];
     this.blocks = hx > TABLE.HL - 0.05 && Math.abs(hy) < TABLE.HW + 0.4;
@@ -953,6 +989,10 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
       for (let set = 0; set < SETS.length && (!set || st.down.strain > 1.05); set++) {
         const at = 1.36 + SETS[set].more * 0.95;
         const lay = this._lie(strike, ball, angle, balls, m, [at, at - 0.08, at + 0.06, at - 0.16], SETS[set].more);
+        // High enough for the cue to lie in the head of a rest that stands on
+        // the cloth.
+        const l0 = line(lay);
+        lay.elev = Math.max(lay.elev, Math.atan2(RESTS.cross.cue - 0.003 - l0.z0, 0.32));
         const v = world(lay);
         const others = balls.filter((b, i) => i && b.onTable).map((b) => v.local(b.x, b.y));
         const r = this._rested(lay, v, others, set);
@@ -1024,7 +1064,10 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     // the other way round their ends would sweep through table and legs.
     const level = smooth(clamp(k / 0.68, 0, 1));
     const onto = smooth(clamp((k - 0.16) / 0.84, 0, 1));
-    const dir = unit(lerp(dirUp, dirDown, level));
+    // On the way it swings out as `_ease` has found best.
+    const arc = Math.sin(Math.PI * clamp(k / 0.96, 0, 1));
+    const [yawR, outR] = st.arcR ?? [0, 0];
+    const dir = unit(yawed(unit(lerp(dirUp, dirDown, level)), yawR * arc));
     const holdUp = mix(mix(0.33, 0.47, chalk), 0.72, going);
     // The butt stands beside the right foot, never on it.
     const foot = up.feet[1];
@@ -1038,15 +1081,21 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     const grip = lerp(stand, g, onto);
     // On the way down it passes outside the leg and the face.
     const wide = Math.sin(Math.PI * Math.pow(e, 0.8));
-    grip[1] -= 0.17 * wide;
+    grip[1] -= 0.17 * wide + outR * arc;
     grip[2] += 0.07 * wide;
     const hold = mix(holdUp, st.hold, level);
     if (level < 0.9) for (const [i, v] of this._off(st, add(grip, dir, hold), dir, CUE.length + 0.015).entries()) grip[i] += v;
     // Past the body on the way, never through it.
-    const loose = pose && k > 0 ? 1 - smooth(clamp((k - 0.8) / 0.2, 0, 1)) : 0;
-    if (loose) for (const [i, v] of sideways(pose, this.form, add(grip, dir, hold), dir, 0.2, CUE.length + 0.015 + (st.more ?? 0), 0.08, -1).entries()) grip[i] += v * loose;
+    // Less and less than that toward the end, where the stance has seen to it.
+    const loose = pose && k > 0 && k < 1;
+    const ending = smooth(clamp((k - 0.45) / 0.55, 0, 1));
+    const long = CUE.length + 0.015 + (st.more ?? 0);
+    if (loose) {
+      const last = (st.pushR ??= sideways(st.down, this.form, add(L.at(st.hold), dirDown, st.hold), dirDown, 0.2, long, 0.015, -1));
+      for (const [i, v] of sideways(pose, this.form, add(grip, dir, hold), dir, 0.2, long, mix(0.08, 0.015, ending), -1).entries()) grip[i] += v - last[i] * ending;
+    }
     if (e > 0 && e < 1) grip[2] += this._over(st, add(grip, dir, hold), dir, CUE.length + 0.015 + (st.more ?? 0), 0.0145);
-    this.cue = { tip: add(grip, dir, hold), dir };
+    this.cue = { tip: add(grip, dir, hold), dir, grip };
 
     /* the striking hand: forearm and hand hang from the elbow like two links */
     // Toward where the elbow hangs, so that the cuff leaves the cue.
@@ -1075,15 +1124,21 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
       // The rest comes up with the hand that holds it.
       // Carried at a slope beside the leg, then laid on the table ahead.
       const near = st.up ? (st.carry ??= this._room(st, st.up.hips, st.up.way, [0.2, 0.3])) : [0.2, 0.3];
-      const to = unit(lerp(unit(turned([mix(0, 0.4, going), mix(0, 0.1, going), 1])), st.shaft.map((v) => -v), level));
+      const laid = st.shaft.map((v) => -v);
+      const [yawL, outL] = st.arcL ?? [0, 0];
+      const to = unit(yawed(unit(lerp(unit(turned([mix(0, 0.4, going), mix(0, 0.1, going), 1])), laid, level)), yawL * arc));
       const at = lerp(add(up.hips, turned([mix(near[0], 0.13, going) + 0.05 * swing * going, mix(near[1], 0.28, going), 0.05])), st.hand, onto);
-      at[1] += 0.16 * Math.sin(Math.PI * onto) * (1 - 0.5 * onto);
+      at[1] += 0.16 * Math.sin(Math.PI * onto) * (1 - 0.5 * onto) + outL * arc;
       at[2] += 0.2 * Math.sin(Math.PI * onto) * (1 - onto);
       const far = mix(0.8, st.along, level);
       if (level < 0.9) for (const [i, v] of this._off(st, add(at, to, far), to, st.length).entries()) at[i] += v;
-      if (loose) for (const [i, v] of sideways(pose, this.form, add(at, to, far), to, 0.05, st.length, 0.075, 1).entries()) at[i] += v * loose;
+      if (loose) {
+        const last = (st.pushL ??= sideways(st.down, this.form, add(st.hand, laid, st.along), laid, 0.05, st.length, 0.012, 1));
+        for (const [i, v] of sideways(pose, this.form, add(at, to, far), to, 0.05, st.length, mix(0.075, 0.012, ending), 1).entries()) at[i] += v - last[i] * ending;
+      }
       if (e > 0 && e < 1) at[2] += this._over(st, add(at, to, far), to, st.length, 0.0135);
-      left = this._fist(at, to, lerp(unit(lerp(sub(add(up.hips, turned([-0.1, 0.24, 0.16])), at), turned([-1, 0.1, -0.15]), going)), [-0.2, 0.1, 1], e), -0.85 * e, false);
+      const n = lerp(unit(lerp(sub(add(up.hips, turned([-0.1, 0.24, 0.16])), at), turned([-1, 0.1, -0.15]), going)), [-0.2, 0.1, 1], e);
+      left = this._fist(at, to, n, -0.85 * e, false);
       this.rest = { at, to, s: far };
       left.bend = GRIP.bend;
     } else left = this._bridge(st, e, hang);
@@ -1132,6 +1187,46 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
         if (cost < least) (least = cost), (best = [a, b]);
       }
     return best;
+  }
+
+  /**
+   * The way down to a shot, chosen before anybody moves: of a few arcs for the
+   * cue, and for the rest, the one on which neither goes through a sleeve, the
+   * trunk or a leg.
+   */
+  _ease(st) {
+    const { form } = this;
+    const m = (this.spare ??= new Float32Array(COUNT * 12));
+    const times = [0.1, 0.18, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.58, 0.68, 0.78, 0.86, 0.94];
+    const cost = (rest) => {
+      let sum = 0;
+      for (const k of times) {
+        const pose = blend(st.up, st.down, smooth(k));
+        const arms = this._reach(st, 0.05, k, st.up, 0, pose);
+        const seen = bones(pose, arms, m);
+        const { tip, dir } = this.cue;
+        if (!rest) {
+          const hold = len(sub(this.cue.tip, this.cue.grip));
+          sum += tangle(pose, form, seen, arms, { tip, way: dir, from: 0, to: CUE.length + 0.012 + (st.more ?? 0), r: 0.012, hold, side: "R" });
+        } else {
+          const { at, to, s } = this.rest;
+          sum += tangle(pose, form, seen, arms, { tip: add(at, to, s), way: to, from: 0, to: st.length, r: 0.013, hold: s, side: "L" });
+        }
+      }
+      return sum;
+    };
+    for (const [name, rest] of st.kind === "rest" ? [["arcR", false], ["arcL", true]] : [["arcR", false]]) {
+      let best = ARCS[0];
+      let least = Infinity;
+      for (const a of ARCS) {
+        st[name] = a;
+        const c = cost(rest) + 0.01 * (Math.abs(a[0]) + Math.abs(a[1]) * 3);
+        if (c < least) (least = c), (best = a);
+        if (least < 0.004) break;
+      }
+      st[name] = best;
+      (st.eased ??= {})[name] = least;
+    }
   }
 
   /** How far a stick carried past the table has to be held away from it. */
