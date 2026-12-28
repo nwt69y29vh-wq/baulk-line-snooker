@@ -6,6 +6,7 @@
 import * as THREE from "../../vendor/three.min.js";
 import { surface } from "./lighting.js";
 import { RELIEF, reliefTexture } from "./textures.js";
+import { SETTLE_GLSL } from "./lie.js";
 import data from "./hands-data.js";
 
 const unpack = (b64, Type) => new Type(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer);
@@ -279,7 +280,7 @@ export class Hand {
       shade: SKIN,
       uniforms: { uBone: { value: this.bones }, uFloor: this.floor, uDeep: this.deep, uRelief: relief },
       move: {
-        pars: `attribute vec4 aJoint, aWeight;\nuniform vec4 uBone[${JOINTS * 3}];`,
+        pars: `attribute vec4 aJoint, aWeight;\nuniform vec4 uBone[${JOINTS * 3}];${SETTLE_GLSL}`,
         code: `
           vec4 r0 = vec4(0.), r1 = vec4(0.), r2 = vec4(0.);
           for (int i = 0; i < 4; i++) {
@@ -289,7 +290,7 @@ export class Hand {
             r2 += uBone[k + 2] * aWeight[i];
           }
           vec4 rest = vec4(position, 1.);
-          transformed = vec3(dot(r0, rest), dot(r1, rest), dot(r2, rest));
+          transformed = settle(vec3(dot(r0, rest), dot(r1, rest), dot(r2, rest)), .014);
           objectNormal = vec3(dot(r0.xyz, normal), dot(r1.xyz, normal), dot(r2.xyz, normal));`,
       },
     });
@@ -385,6 +386,7 @@ const TUBE = {
   pars: `
 uniform vec3 uWrist, uElbow, uShoulder, uSide;
 uniform float uHem;
+${SETTLE_GLSL}
 float foldAt(float s, float a, float bend, vec2 inner, float hang) {
   float loose = smoothstep(.062, .1, s);
   float gather = exp(-pow((s - .076) / .016, 2.)) * sin(a * 9. + 1.) * .45;
@@ -429,7 +431,7 @@ float foldAt(float s, float a, float bend, vec2 inner, float hang) {
     float oval = .15 * (1. - smoothstep(0., .22, s));
     float r = rad + f * H;
     vec3 across = sin(a) * nn + cos(a) * bb;
-    transformed = c - nn * cos(a) * r * (1. - oval) + bb * sin(a) * r * (1. + oval);
+    transformed = settle(c - nn * cos(a) * r * (1. - oval) + bb * sin(a) * r * (1. + oval), .04);
     objectNormal = normalize(-nn * cos(a) / (1. - oval) + bb * sin(a) / (1. + oval) - t * fs * H - across * fa * H / rad);`,
 };
 

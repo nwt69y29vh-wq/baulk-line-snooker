@@ -13,7 +13,7 @@ const STEP = 0.63;
 const AHEAD = 0.5;
 const BOTH = 0.2;
 const [START, STOP] = [1.9, 1.15]; // m/s^2
-const ROOM = 0.34; // how far the middle of the body keeps from the timber
+const ROOM = 0.47; // how far the middle of the body keeps from the timber
 const TOES = 1.08; // how far the foot has rolled when it leaves, radians
 const SOFT = 170;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));

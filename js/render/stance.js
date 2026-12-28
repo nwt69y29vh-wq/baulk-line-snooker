@@ -100,7 +100,7 @@ function trunk(hips, Rh, Rc) {
 
 /** Outline of the dressed trunk, by height at rest: middle (forward of the
  *  spine's origin), half its depth, half its width. */
-const GIRTH = [
+export const GIRTH = [
   [0.84, 0.03, 0.1, 0.185],
   [0.92, 0.025, 0.125, 0.186],
   [1.0, 0.029, 0.142, 0.177],
@@ -111,8 +111,9 @@ const GIRTH = [
   [1.47, 0.022, 0.115, 0.15],
   [1.54, 0.02, 0.085, 0.1],
 ];
-/** How deep a point is in the trunk, metres, with `room` to spare; 0 outside. */
-function within(p, room, hips, Rh, t, Rc) {
+/** How deep a point is in the trunk, metres, with `room` to spare; 0 outside.
+ *  `form` is the outline of this body. */
+function within(p, room, hips, Rh, t, Rc, form = GIRTH) {
   // Which stretch of the spine it lies beside: try from the top.
   let q = turnT(Rc, sub(p, t.chest));
   let h = q[2] + at.chest[2];
@@ -127,16 +128,39 @@ function within(p, room, hips, Rh, t, Rc) {
       o = at.hips;
     }
   }
-  if (h <= GIRTH[0][0] || h >= 1.56) return 0;
+  if (h <= form[0][0] || h >= 1.56) return 0;
   let i = 0;
-  while (i < GIRTH.length - 2 && h > GIRTH[i + 1][0]) i++;
-  const k = clamp((h - GIRTH[i][0]) / (GIRTH[i + 1][0] - GIRTH[i][0]), 0, 1);
-  const g = (c) => mix(GIRTH[i][c], GIRTH[i + 1][c], k);
+  while (i < form.length - 2 && h > form[i + 1][0]) i++;
+  const k = clamp((h - form[i][0]) / (form[i + 1][0] - form[i][0]), 0, 1);
+  const g = (c) => mix(form[i][c], form[i + 1][c], k);
   const [a, b] = [g(2) + room, g(3) + room];
   const e = Math.hypot((q[0] + o[0] - g(1)) / a, q[1] / b);
   return e < 1 ? (1 - e) * Math.min(a, b) : 0;
 }
 const turnT = (m, v) => [m[0] * v[0] + m[3] * v[1] + m[6] * v[2], m[1] * v[0] + m[4] * v[1] + m[7] * v[2], m[2] * v[0] + m[5] * v[1] + m[8] * v[2]];
+/**
+ * How far a stick has to go sideways, away from the middle of a body, to be
+ * clear of it: for the moments between two poses, which nobody solved for.
+ * @param {number[]} tip, way  its front end, and which way that points
+ * @param {number} side  1 to the left of the body, -1 to the right
+ */
+export function sideways(pose, form, tip, way, a, b, room, side) {
+  const Rh = facing(...pose.hip);
+  const Rc = facing(...pose.back);
+  const t = trunk(pose.hips, Rh, Rc);
+  const out = turn(Rc, [0, side, 0]);
+  const l = Math.hypot(out[0], out[1]) || 1;
+  const left = [out[0] / l, out[1] / l, 0];
+  let push = 0;
+  for (let it = 0; it < 7; it++) {
+    let deep = 0;
+    for (let s = a; s <= b; s += 0.07) deep = Math.max(deep, within(add(add(tip, way, -s), left, push), room, pose.hips, Rh, t, Rc, form));
+    if (deep < 0.002) break;
+    push += deep + 0.008;
+  }
+  return [left[0] * push, left[1] * push, 0];
+}
+
 /** Room for the cue itself and a sleeve's crease, and for the hand round it. */
 const CUE_ROOM = 0.024;
 const HAND_ROOM = 0.052;
@@ -150,14 +174,20 @@ const HAND_ROOM = 0.052;
  *   wrist    where the back wrist is, with the elbow free
  *   cue(x)   height of the cue's axis there
  *   inside(x, y)  how far a point is inside the table's outline, metres
+ *   pen(p, r)  how deep a ball of radius r at p is in the table or its balls
+ *   stick    [from, way, length] of a rest, to be kept out of the body
  *   eyes     how far behind the tip the eyes are
  *   lift     how high the eyes are above the cue
  *   low      slope of the back that feels natural, radians
- *   throat, girth  extra room between the cue and a stouter body
+ *   throat, girth, rod  extra room between the body and the cue, or a rest
+ *   fat, leg   the same between trunk or legs and the table
+ *   more     how much longer the cue is than usual
  * @returns {object} the pose, with `strain`: 0 is comfortable, over 1 is not possible
  */
 export function solve(w) {
   const { bridge, elbow, cue, inside } = w;
+  const pen = w.pen ?? (() => 0);
+  const form = w.form ?? GIRTH;
   const eyeX = -w.eyes;
   const start = eyeX - 0.72;
   const r = [];
@@ -194,27 +224,31 @@ export function solve(w) {
       const s = mix(w.eyes + 0.02, w.hold + 0.3, i / 13);
       const p = [-s, w.beside ?? 0, cue(-s)];
       const hand = (s > w.hold - 0.2 ? HAND_ROOM : CUE_ROOM) + (w.girth ?? 0);
-      r.push(within(p, hand, hips, Rh, t, Rc) * 9);
+      r.push(within(p, hand, hips, Rh, t, Rc, form) * 10);
     }
     for (const k of [0, 0.5, 1]) {
       const p = lerp(t.neck, head, k);
       r.push(Math.max(0, 0.094 + (w.throat ?? 0) - Math.hypot(p[1], p[2] - cue(p[0]))) * 10);
     }
-    /* nothing may be inside the table */
-    const hit = (p, k = 10) => {
-      const deep = inside(p[0], p[1]);
-      const under = railTop + 0.005 - p[2];
-      r.push(deep > 0 && under > 0 ? Math.min(deep, under + 0.02) * k : 0);
-    };
-    for (const y of [-0.13, 0, 0.13]) {
-      hit(add(hips, turn(Rh, [0.115, y, -0.09])));
-      hit(add(hips, turn(Rh, [0.13, y, 0.03])));
-      hit(add(t.waist, turn(t.Rw, [0.15, y, 0.02])));
-      hit(add(t.chest, turn(Rc, [0.155, y, 0.03])));
-      hit(add(t.chest, turn(Rc, [0.165, y, 0.17])), 5);
+    if (w.stick) {
+      const [from, way, long] = w.stick;
+      for (let i = 0; i < 9; i++) r.push(within(add(from, way, long * (0.42 + (0.58 * i) / 8)), 0.03 + (w.rod ?? 0), hips, Rh, t, Rc, form) * 10);
     }
+    /* nothing may be inside the table: the front of the trunk, by its outline */
+    for (const [h, mid, deep, wide] of form) {
+      if (h > 1.45) break;
+      const [o, R, base] = h < 1.06 ? [hips, Rh, at.hips] : h < 1.21 ? [t.waist, t.Rw, at.waist] : [t.chest, Rc, at.chest];
+      for (const [a, b] of [[1, 0], [0.74, 0.7], [0.74, -0.7]]) r.push(pen(add(o, turn(R, [mid + deep * a - base[0], wide * b, h - base[2]])), 0.008 + (w.fat ?? 0)) * 13);
+    }
+    r.push(pen(sl, 0.082) * 11, pen(sr, 0.078) * 8);
+    // The bridge arm, nearly straight, over cushion and balls.
+    for (const k of [0.3, 0.55, 0.8]) r.push(pen(lerp(bridge, sl, k), 0.05 + 0.026 * k) * 14);
+    // Legs stand against the table, not in it.
     const thighs = [at.thighL, at.thighR].map((p) => add(hips, turn(Rh, sub(p, at.hips))));
-    for (const p of thighs) hit(add(p, [0, 0, -0.1])), r.push(Math.max(0, inside(p[0], p[1]) + 0.09) * 8);
+    for (const p of thighs) {
+      const foot = [p[0] - 0.02, p[1], GROUND + ANKLE];
+      for (const k of [0.06, 0.18, 0.32]) r.push(pen(lerp(p, foot, k), 0.102 - 0.05 * k + (w.leg ?? 0)) * 13);
+    }
     /* what feels natural */
     r.push((hz - (at.hips[2] + GROUND) + 0.06) * 1.5);
     r.push(Math.max(0, hz - at.hips[2] - GROUND) * 20);
@@ -265,7 +299,7 @@ export function solve(w) {
   const eyes = [eyeX - ex, eyeY, cue(eyeX - ex) + w.lift + ez];
   const head = sub(eyes, turn(facing(...pose.look), EYES));
   pose.nod = unit(sub(head, trunk(pose.hips, facing(...pose.hip), facing(...pose.back)).neck));
-  plant(pose, inside);
+  plant(pose, inside, w.tread);
   return pose;
 }
 
@@ -329,17 +363,17 @@ function linear(A, b) {
 
 /** Put the feet down: right one back and on the line of the shot, under the
  *  cue; left one forward and out, so that the hips clear the cue. */
-export function plant(pose, inside) {
+export function plant(pose, inside, tread = (x, y, toe) => (toe ? -1 : inside(x, y) + 0.075)) {
   const { hips } = pose;
   const put = (x, y) => {
     let p = [x, y, GROUND + ANKLE];
     // Toes may go under the table's edge, ankles may not.
-    for (let i = 0; i < 8; i++) {
-      const deep = inside(p[0], p[1]) + 0.05;
+    for (let i = 0; i < 24; i++) {
+      const deep = tread(p[0], p[1]);
       if (deep <= 0) break;
       const e = 1e-3;
-      const gx = (inside(p[0] + e, p[1]) - inside(p[0] - e, p[1])) / (2 * e);
-      const gy = (inside(p[0], p[1] + e) - inside(p[0], p[1] - e)) / (2 * e);
+      const gx = (tread(p[0] + e, p[1]) - tread(p[0] - e, p[1])) / (2 * e);
+      const gy = (tread(p[0], p[1] + e) - tread(p[0], p[1] - e)) / (2 * e);
       p = [p[0] - gx * deep, p[1] - gy * deep, p[2]];
     }
     return p;
@@ -350,7 +384,18 @@ export function plant(pose, inside) {
   // As near the line as the leg goes comfortably.
   right[1] = clamp(0.05, right[1] - 0.13, right[1] + 0.05);
   pose.feet = [put(hips[0] + c * 0.2 - s * 0.17, hips[1] + s * 0.2 + c * 0.17), put(...right)];
-  pose.toes = [clamp(way, -0.4, 0.4) + 0.42, clamp(way, -0.4, 0.4) - 0.2];
+  // Toes turn a little further out, or in, rather than into a table leg.
+  pose.toes = [clamp(way, -0.4, 0.4) + 0.42, clamp(way, -0.4, 0.4) - 0.2].map((a, i) => {
+    let best = a;
+    let least = Infinity;
+    for (let k = -8; k <= 8; k++) {
+      const t = a + k * 0.12;
+      const deep = Math.max(...[0.1, 0.2].map((r) => tread(pose.feet[i][0] + Math.cos(t) * r, pose.feet[i][1] + Math.sin(t) * r, true)));
+      const c = Math.max(0, deep) * 40 + Math.abs(k) * 0.12;
+      if (c < least) (least = c), (best = t);
+    }
+    return best;
+  });
 }
 
 /** On the same feet, but upright and looking on. */
@@ -358,10 +403,10 @@ export function rise(pose, inside) {
   const [a, b] = pose.feet;
   const mid = lerp(a, b, 0.5);
   let hips = [mid[0] - 0.03, mid[1], HIP - 0.012];
-  const deep = inside(hips[0], hips[1]) + 0.2;
+  const deep = inside(hips[0], hips[1]) + 0.21;
   if (deep > 0) {
     const away = unit([hips[0] - pose.hips[0] - Math.cos(pose.way), hips[1] - pose.hips[1] - Math.sin(pose.way), 0]);
-    hips = add(hips, away, Math.min(0.14, deep));
+    hips = add(hips, away, Math.min(0.26, deep));
   }
   const way = clamp(pose.way, -1.1, 1.1) * 0.6;
   return { hips, hip: [way, 1.52, 0.02], back: [way * 0.8, 1.48, -0.015], look: [0, 1.3, 0], nod: unit([0.33, 0, 1]), feet: pose.feet, toes: pose.toes, way };
@@ -413,10 +458,48 @@ export function bend(a, c, l1, l2, pole) {
 }
 
 /**
+ * The middle joint of a limb that may not go into the table: the bend turns
+ * round the line from end to end, no further than it has to.
+ * @param {(p: number[], r: number) => number} pen  how deep a ball of radius r is
+ * @param {number[]} thick  radius at the top, the middle joint and the end
+ */
+function limb(a, c, l1, l2, pole, pen, [r0, r1, r2]) {
+  const b = bend(a, c, l1, l2, pole);
+  if (!pen) return b;
+  const deep = (q) => {
+    let s = 0;
+    for (const t of [0.3, 0.55, 0.8, 1]) s += pen(lerp(a, q, t), mix(r0, r1, t));
+    for (const t of [0.2, 0.45, 0.7, 0.9]) s += pen(lerp(q, c, t), mix(r1, r2, t));
+    return s;
+  };
+  if (deep(b) < 5e-4) return b;
+  const axis = unit(sub(c, a));
+  const mid = add(a, axis, dot(sub(b, a), axis));
+  const v = sub(b, mid);
+  const w = cross(axis, v);
+  const turned = (f) => add(add(mid, v, Math.cos(f)), w, Math.sin(f));
+  const cost = (f) => deep(turned(f)) * 60 + Math.abs(f) * 0.2;
+  let best = 0;
+  let least = cost(0);
+  for (let k = 1; k <= 20; k++)
+    for (const f of [k * 0.1, -k * 0.1]) {
+      const x = cost(f);
+      if (x < least) (least = x), (best = f);
+    }
+  for (let step = 0.05; step > 0.003; step /= 2)
+    for (const f of [best + step, best - step]) {
+      const x = cost(f);
+      if (x < least) (least = x), (best = f);
+    }
+  return turned(best);
+}
+
+/**
  * Turn a pose into one matrix for every bone.
  * @param {object} pose  hips, hip, back, look, nod, feet, toes
  * @param {object} arms  wristL, wristR, poleL, poleR: which way the elbows point;
- *                       elbowR, sure: where the right one is, and how firmly
+ *                       elbowR, sure: where the right one is, and how firmly;
+ *                       pen: how deep a ball of some radius is in the table
  * @param {Float32Array} out  12 numbers a bone, rows first: rest to posed
  */
 export function bones(pose, arms, out) {
@@ -474,7 +557,7 @@ export function bones(pose, arms, out) {
     const cl = len(sub(at["arm" + s], at["collar" + s]));
     shoulder = add(collar, unit(sub(shoulder, collar)), clamp(len(sub(shoulder, collar)), cl * 0.96, cl * 1.1));
     lay("collar" + s, collar, shoulder, turn(Rc, [0, 0, 1]), cl);
-    let elbow = bend(shoulder, wrist, UPPER, FORE, arms["pole" + s]);
+    let elbow = limb(shoulder, wrist, UPPER, FORE, arms["pole" + s], sure > 0.99 ? null : arms["pen" + s] ?? arms.pen, [0.076, 0.061, 0.043]);
     if (sure) elbow = lerp(elbow, fixed, sure);
     const up = sub(elbow, shoulder);
     const low = sub(wrist, elbow);
@@ -505,7 +588,7 @@ export function bones(pose, arms, out) {
     const gap = len(sub(foot, hip)) - reach;
     const tip = clamp(gap * 1.4, 0, 0.09);
     foot = add(foot, [0, 0, tip]);
-    const knee = bend(hip, foot, THIGH, SHIN, add(ahead, [0, 0, 0.1]));
+    const knee = limb(hip, foot, THIGH, SHIN, add(ahead, [0, 0, 0.1]), arms.pen, [0.1, 0.076, 0.055]);
     lay("thigh" + s, hip, knee, ahead, THIGH);
     lay("shin" + s, knee, foot, ahead, SHIN);
     const flatFoot = sub(at["toe" + s], at["foot" + s]);

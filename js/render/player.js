@@ -12,11 +12,12 @@ import { BALL, CUE, TABLE } from "../config.js";
 import { setRod, surface } from "./lighting.js";
 import { reliefTexture } from "./textures.js";
 import { ANGLES, Hand, WRIST } from "./hands.js";
-import { BRIDGE, bridgeFor, GRIP, GRIP_FRAME, GRIP_WRIST, HANG, SHIRTS, SKINS, frame, join, through } from "./arms.js";
-import { EDGE, GROUND, HIP, add, blend, bones, idle, len, lerp, rise, solve, sub, unit } from "./stance.js";
+import { BRIDGE, POSES, bridgeFor, GRIP, GRIP_FRAME, GRIP_WRIST, HANG, SHIRTS, SKINS, frame, join, through } from "./arms.js";
+import { EDGE, GIRTH, GROUND, HIP, add, blend, bones, idle, len, lerp, rise, sideways, solve, sub, unit } from "./stance.js";
 import { Walk } from "./walk.js";
 import { Hair } from "./hair.js";
 import { Rest, RESTS, SETS, chooseRest } from "./rest.js";
+import { LEGS, LEG_R, SETTLE_GLSL, ahead, clearAt, slopeFor, solidAt } from "./lie.js";
 import data from "./player-data.js";
 
 const { R } = BALL;
@@ -210,6 +211,28 @@ function shapeOf(build, poses = PARTS.poses) {
   return g;
 }
 
+const outlines = {};
+/** Slice the trunk at the heights of GIRTH. */
+function outline(g) {
+  const p = g.attributes.position.array;
+  const { joint, weight, paint } = PARTS;
+  const arm = data.bones.map((b) => /^(arm|fore|hand|collar)/.test(b));
+  return GIRTH.map(([h, , , w0]) => {
+    let [lo, hi, wide] = [0, 0, 0];
+    for (let v = 0; v < p.length / 3; v++) {
+      const [x, y, z] = [p[v * 3], p[v * 3 + 1], p[v * 3 + 2]];
+      if (Math.abs(z - h) > 0.028 || !paint[v * 4 + 1] || paint[v * 4 + 1] > 3) continue;
+      let a = 0;
+      for (let i = 0; i < 4; i++) if (arm[joint[v * 4 + i]]) a += weight[v * 4 + i];
+      if (a > 90) continue;
+      lo = Math.min(lo, x);
+      hi = Math.max(hi, x);
+      wide = Math.max(wide, Math.abs(y));
+    }
+    return [h, (lo + hi) / 2, (hi - lo) / 2, Math.min(wide, w0 * 1.25)];
+  });
+}
+
 /* ----------------------------------------------------------- the surface */
 
 const MOVE = {
@@ -218,7 +241,7 @@ attribute vec4 aJoint, aWeight;
 attribute vec3 aBase, aDown, aUp, aStood;
 uniform vec4 uBone[${COUNT * 3}];
 uniform float uLow;
-varying vec3 vR;`,
+varying vec3 vR;${SETTLE_GLSL}`,
   code: `
     vec4 r0 = vec4(0.), r1 = vec4(0.), r2 = vec4(0.);
     for (int i = 0; i < 4; i++) {
@@ -231,7 +254,12 @@ varying vec3 vR;`,
     vec3 nn = mix(aStood, normal, uLow);
     transformed = vec3(dot(r0, rest), dot(r1, rest), dot(r2, rest));
     objectNormal = vec3(dot(r0.xyz, nn), dot(r1.xyz, nn), dot(r2.xyz, nn));
-    vR = nn;`,
+    vR = nn;
+    // Clothes that touch the table lie against it.
+    if (aData.y > .5 && aData.y < 3.5) {
+      vec3 w = settle((modelMatrix * vec4(transformed, 1.)).xyz, .042) - modelMatrix[3].xyz;
+      transformed = w * mat3(modelMatrix);
+    }`,
   // Waistcoat and tie lie on the shirt: a couple of centimetres' head start
   // keeps the shirt from showing through where the body bends.
   after: `
@@ -485,12 +513,18 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     this.curl = new Float64Array(ANGLES);
   }
 
+  /** The outline of this body, dressed, from the mesh itself: see GIRTH. */
+  get form() {
+    if (!this.mesh) return GIRTH;
+    return (outlines[this.build] ??= outline(this.mesh.geometry));
+  }
+
   /** Make the mesh, in two steps so that no single frame is long. */
   async dress() {
     this._make();
   }
   _make() {
-    const ideal = this._stance({ side: 0, height: 0, elev: 0.04 }, BRIDGE, 0, () => -1);
+    const ideal = this._stance({ side: 0, height: 0, elev: 0.04 }, BRIDGE, 0, { inside: () => -1 });
     const out = [new Float32Array(COUNT * 12), new Float32Array(COUNT * 12)];
     bones(ideal.down, this._reach(ideal, 0, 1), out[0]);
     bones(ideal.up, this._reach(ideal, 0, 0), out[1]);
@@ -572,58 +606,91 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
 
   /* ------------------------------------------------------- taking a stance */
 
-  _stance(strike, d, floor, inside, sides) {
+  _stance(strike, d, floor, w, hold = HOLD) {
+    const { inside, sides, pen, tread, form } = w;
     const L = line(strike);
     const cue = (x) => L.z0 + L.se * (-x / L.ce);
-    const st = { kind: "bridge", L, d, floor, hold: HOLD };
-    const g = L.at(HOLD);
+    const st = { kind: "bridge", L, d, floor, hold, pen, inside, top: w.top };
+    const g = L.at(hold);
     st.elbow = [g[0] - 0.05 * L.ce, -Math.sin(LEAN) * ELBOW, g[2] + Math.cos(LEAN) * ELBOW];
     this._bridge(st, 1);
-    let [chin, throat, girth] = STOUT[this.build] ?? [0, 0, 0];
-    for (let i = 0; i < 4; i++) {
-      const down = solve({ bridge: st.wrist, elbow: st.elbow, cue, inside, sides, hold: HOLD, eyes: d + 0.44, lift: 0.134 + chin, throat, girth, low: 0.26 });
-      // A little more room must not cost a natural stance.
-      if (i && down.strain > st.down.strain + 0.14) break;
-      st.down = down;
-      if (!this.mesh || this.distant || down.strain > 1.1) break;
-      // The outline is only an outline: try the body itself.
-      const [skinny, cloth] = this._poke(st);
-      if (!skinny && !cloth) break;
-      if (skinny) (throat += 0.005), (chin += 0.004);
-      if (cloth) girth += 0.006;
-    }
+    this._fit(st, (o) => solve({ bridge: st.wrist, elbow: st.elbow, cue, inside, sides, pen, tread, form, hold, eyes: d + 0.44, lift: 0.134 + o.chin, low: 0.26, ...o }));
     st.up = rise(st.down, inside);
     return st;
   }
 
   /**
-   * Does the cue cut through the body, down on the shot? Tested on the mesh
-   * itself, triangle by triangle.
-   * @returns {boolean[]} through the skin, through the clothes
+   * Solve, then try the body itself: the outline that the solver uses is only
+   * an outline, and clothes fold. Wherever the real shape is in the cue, the
+   * rest or the table it gets that much more room, and once more.
+   * @param {(o: object) => object} pose  solves with these margins
    */
-  _poke(st) {
+  _fit(st, pose) {
+    const [chin, throat, girth] = STOUT[this.build] ?? [0, 0, 0];
+    const o = { chin, throat, girth, fat: 0, leg: 0, rod: 0 };
+    let least = Infinity;
+    for (let i = 0; i < (this.distant ? 2 : 7); i++) {
+      const down = pose(o);
+      if (!this.mesh || down.strain > 1.1) {
+        if (least === Infinity) st.down = down;
+        break;
+      }
+      const was = st.down;
+      st.down = down;
+      const q = this._poke(st);
+      // And at the end of the stroke, when the elbow has come through.
+      if (!this.distant) this._poke(st, -0.2, q);
+      const bad = down.strain + 14 * (q.skin + q.cloth + q.rod) + 9 * (Math.max(0, q.trunk - 0.02) + Math.max(0, q.legs - 0.012)) + 3 * (q.trunk + q.legs);
+      if (bad < least) (least = bad), (st.sunk = q);
+      else st.down = was;
+      if (q.skin + q.cloth + q.rod < 5e-4 && q.trunk < 0.012 && q.legs < 0.006) break;
+      if (q.skin) (o.throat += q.skin * 0.8 + 0.002), (o.chin += q.skin * 0.5);
+      if (q.cloth) o.girth += q.cloth * 0.8 + 0.003;
+      if (q.rod) o.rod += q.rod * 0.8 + 0.004;
+      o.fat += Math.max(0, q.trunk - 0.006) * 0.8;
+      o.leg += Math.max(0, q.legs - 0.003) * 0.9;
+    }
+    // Still in something: say so, and another way to play it may be better.
+    if (st.sunk) {
+      const { skin, cloth, rod, trunk, legs } = st.sunk;
+      st.down.strain += 8 * Math.max(0, skin + cloth + rod - 0.004) + 6 * Math.max(0, trunk - 0.035) + 6 * Math.max(0, legs - 0.03);
+    }
+  }
+
+  /**
+   * How deep are cue, rest and table in the body, down on the shot? Tested on
+   * the mesh itself. In metres: cue in skin and in clothes, rest in either,
+   * trunk and legs in the table.
+   */
+  _poke(st, pull = 0.05, out = { skin: 0, cloth: 0, rod: 0, trunk: 0, legs: 0 }) {
     const g = this.mesh.geometry.attributes;
     const [p, off] = [g.position.array, g.aDown.array];
     const { joint, weight, paint, index } = PARTS;
     if (!PARTS.near) {
-      // Everything the cue could run into: trunk, neck and jaw, not the arms.
+      // Everything they could run into: trunk, neck and jaw, not the arms.
       const arms = data.bones.map((b) => /^(arm|fore|hand)/.test(b));
+      const leg = data.bones.map((b) => /^(thigh|shin)/.test(b));
       const near = new Uint8Array(p.length / 3);
       for (let v = 0; v < near.length; v++) {
-        let arm = 0;
-        for (let i = 0; i < 4; i++) if (arms[joint[v * 4 + i]]) arm += weight[v * 4 + i];
-        near[v] = arm < 60 && paint[v * 4 + 1] < 4 && p[v * 3 + 2] > 0.85 && p[v * 3 + 2] < 1.66 ? 1 : 0;
+        let [arm, low] = [0, 0];
+        for (let i = 0; i < 4; i++) {
+          if (arms[joint[v * 4 + i]]) arm += weight[v * 4 + i];
+          if (leg[joint[v * 4 + i]]) low += weight[v * 4 + i];
+        }
+        const z = p[v * 3 + 2];
+        near[v] = arm < 130 && paint[v * 4 + 1] < 4 && z > 0.85 && z < 1.66 ? 1 : 0;
+        if (low > 128 && z > 0.3 && z < 0.97 && paint[v * 4 + 1] === 3) near[v] = 2;
       }
       PARTS.near = [];
-      for (let i = 0; i < index.length; i += 3) if (near[index[i]] && near[index[i + 1]] && near[index[i + 2]]) PARTS.near.push(i);
+      for (let i = 0; i < index.length; i += 3) if (near[index[i]] === 1 && near[index[i + 1]] === 1 && near[index[i + 2]] === 1) PARTS.near.push(i);
       PARTS.verts = Uint32Array.from(near.keys()).filter((v) => near[v]);
+      PARTS.kind = near;
       PARTS.flat = new Float32Array(near.length * 3);
+      PARTS.posed = new Float32Array(near.length * 3);
     }
     const m = (this.trial ??= new Float32Array(COUNT * 12));
-    bones(st.down, this._reach(st, 0.05, 1, rise(st.down, () => -1)), m);
-    // Look along the cue: every point becomes how far across and how far up.
-    const { ce, se, z0 } = st.L;
-    const { flat } = PARTS;
+    bones(st.down, this._reach(st, pull, 1, rise(st.down, () => -1)), m);
+    const { flat, posed, kind } = PARTS;
     for (const v of PARTS.verts) {
       const o = v * 3;
       const [x, y, z] = [p[o] + off[o], p[o + 1] + off[o + 1], p[o + 2] + off[o + 2]];
@@ -636,50 +703,97 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
         Y += w * (m[b + 4] * x + m[b + 5] * y + m[b + 6] * z + m[b + 7]);
         Z += w * (m[b + 8] * x + m[b + 9] * y + m[b + 10] * z + m[b + 11]);
       }
-      flat[o] = Y;
-      flat[o + 1] = X * se + (Z - z0) * ce;
-      flat[o + 2] = -X * ce + (Z - z0) * se; // distance from the tip
-    }
-    const hit = [false, false];
-    for (const i of PARTS.near) {
-      const [a, b, c] = [index[i] * 3, index[i + 1] * 3, index[i + 2] * 3];
-      if (flat[a + 2] < 0.45) continue;
-      // Does the middle of the cue, or either side of it, fall inside?
-      for (const [u, v] of [[0, 0], [0.007, 0], [-0.007, 0], [0, 0.007]]) {
-        const e = (p1, p2) => (flat[p2] - flat[p1]) * (v - flat[p1 + 1]) - (flat[p2 + 1] - flat[p1 + 1]) * (u - flat[p1]);
-        const [e1, e2, e3] = [e(a, b), e(b, c), e(c, a)];
-        if ((e1 >= 0 && e2 >= 0 && e3 >= 0) || (e1 <= 0 && e2 <= 0 && e3 <= 0)) {
-          hit[paint[index[i] * 4 + 1] ? 1 : 0] = true;
-          break;
-        }
+      posed[o] = X;
+      posed[o + 1] = Y;
+      posed[o + 2] = Z;
+      if (st.pen && Z < 0.05 && paint[v * 4 + 1]) {
+        const d = st.pen([X, Y, Z], 0);
+        const part = kind[v] === 2 ? "legs" : "trunk";
+        if (d > out[part]) out[part] = d;
       }
     }
-    return hit;
+    /** A stick from `from` along `way`, over the stretch a..b, r thick. */
+    const through = (from, way, a, b, r, name) => {
+      const across = unit([-way[1], way[0], 0]);
+      const over = [way[1] * across[2] - way[2] * across[1], way[2] * across[0] - way[0] * across[2], way[0] * across[1] - way[1] * across[0]];
+      for (const v of PARTS.verts) {
+        const o = v * 3;
+        const q = [posed[o] - from[0], posed[o + 1] - from[1], posed[o + 2] - from[2]];
+        flat[o] = q[0] * across[0] + q[1] * across[1];
+        flat[o + 1] = q[0] * over[0] + q[1] * over[1] + q[2] * over[2];
+        flat[o + 2] = q[0] * way[0] + q[1] * way[1] + q[2] * way[2];
+      }
+      const hits = {};
+      const c = r * 0.72;
+      for (const i of PARTS.near) {
+        const [A, B, C] = [index[i] * 3, index[i + 1] * 3, index[i + 2] * 3];
+        const s = (flat[A + 2] + flat[B + 2] + flat[C + 2]) / 3;
+        if (s < a || s > b) continue;
+        // Does its middle, or any side of it, go through this triangle?
+        for (const [u, w] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r], [c, c], [-c, c], [c, -c], [-c, -c]]) {
+          const e = (p1, p2) => (flat[p2] - flat[p1]) * (w - flat[p1 + 1]) - (flat[p2 + 1] - flat[p1 + 1]) * (u - flat[p1]);
+          const [e1, e2, e3] = [e(A, B), e(B, C), e(C, A)];
+          if ((e1 >= 0 && e2 >= 0 && e3 >= 0) || (e1 <= 0 && e2 <= 0 && e3 <= 0)) {
+            const k = name ?? (paint[index[i] * 4 + 1] ? "cloth" : "skin");
+            const h = (hits[k] ??= [s, s]);
+            h[0] = Math.min(h[0], s);
+            h[1] = Math.max(h[1], s);
+            break;
+          }
+        }
+      }
+      // The shortest way out: left, right or up.
+      for (const k in hits) {
+        let [lo, hi, bottom] = [0.03, -0.03, 0.03];
+        for (const v of PARTS.verts) {
+          const o = v * 3;
+          if (kind[v] !== 1 || flat[o + 2] < hits[k][0] - 0.02 || flat[o + 2] > hits[k][1] + 0.02) continue;
+          if (Math.abs(flat[o + 1]) < 0.022) (lo = Math.min(lo, flat[o])), (hi = Math.max(hi, flat[o]));
+          if (Math.abs(flat[o]) < 0.022) bottom = Math.min(bottom, flat[o + 1]);
+        }
+        out[k] = Math.max(out[k], Math.max(0.001, Math.min(0.09, r - lo, hi + r, r - bottom)));
+      }
+    };
+    const { L } = st;
+    const back = [-L.ce, 0, L.se];
+    const on = Math.max(pull, -(st.free ?? 9));
+    through([0, 0, L.z0], back, 0.45 + on, CUE.length + 0.015 + on, 0.0135);
+    if (st.more) through([0, 0, L.z0], back, CUE.length + 0.015 + on, CUE.length + 0.015 + st.more + on, 0.0165);
+    if (st.kind === "rest") through(st.joint, st.shaft, 0.3, st.length, 0.0145, "rod");
+    return out;
   }
 
   /** The same with a rest, for a white that is out of reach; `set` 1 or 2 when
    *  that is not enough either: a longer rest, and more on the back of the cue. */
-  _rested(strike, inside, sides, balls, set = 0) {
+  _rested(strike, w, balls, set = 0) {
+    const { inside, sides, pen, top, tread, form } = w;
     const { stick, more } = SETS[set];
     const L = line(strike);
     const cue = (x) => L.z0 + L.se * (-x / L.ce);
-    const st = { kind: "rest", L, more, hold: 1.36 + more * 0.95, d: 0.3, floor: 0, length: stick };
+    const st = { kind: "rest", L, more, hold: strike.hold, d: 0.3, floor: 0, length: stick, pen, inside, top };
     const g = L.at(st.hold);
     // The arm swings out to the side, elbow level with the hand.
     st.pole = [-0.35, -1, 0.35];
     const wrist = add(g, [-0.02, -0.09, 0.03]);
-    const r = chooseRest((s) => L.at(s)[2], balls, L.ce);
-    const { at } = RESTS[r.kind];
+    const r = chooseRest((s) => L.at(s)[2], balls, L.ce, top);
     st.rest = r.kind;
-    st.joint = add(r.base, [0, 0, at + r.lift]);
+    st.joint = add(r.base, [0, 0, RESTS[r.kind].join + r.lift]);
     // The stick lies on the cloth, or over the cushion if that is in the way.
-    let slope = (0.0135 - st.joint[2]) / st.length;
-    for (let s = 0.2; s < st.length; s += 0.05) if (inside(r.base[0] + r.dir[0] * s, r.base[1] + r.dir[1] * s) < 0.2) slope = Math.max(slope, (railTop + 0.0135 - st.joint[2]) / s);
-    st.shaft = unit([r.dir[0], r.dir[1], slope]);
-    // The hand holds it down, an easy reach in front of the shoulder.
+    // A hand closes round it, and needs room for its fingers underneath.
     st.along = clamp(st.hold - 0.46 + r.base[0], 0.7, st.length - 0.12);
+    let slope = (0.0135 - st.joint[2]) / st.length;
+    const over = (s) => {
+      let z = -9;
+      for (const v of [-0.014, 0, 0.014]) z = Math.max(z, top(r.base[0] + r.dir[0] * s - r.dir[1] * v, r.base[1] + r.dir[1] * s + r.dir[0] * v));
+      return z;
+    };
+    for (let s = 0.08; s < st.length; s += 0.03) {
+      const room = Math.abs(s - st.along) < 0.09 ? 0.044 : 0.009 + (0.0055 * s) / st.length;
+      slope = Math.max(slope, (over(s) + room - st.joint[2]) / s);
+    }
+    st.shaft = unit([r.dir[0], r.dir[1], slope]);
     st.hand = add(st.joint, st.shaft, st.along);
-    st.down = solve({ bridge: add(st.hand, [-0.085, 0.015, 0.055]), wrist, cue, inside, sides, hold: st.hold, eyes: st.hold, lift: 0.27, low: 0.8 });
+    this._fit(st, (o) => solve({ bridge: add(st.hand, [-0.07, 0.015, 0.08]), wrist, cue, inside, sides, pen, tread, form, stick: [st.joint, st.shaft, st.length], hold: st.hold, more, eyes: 1.36 + more * 0.95, lift: 0.27, low: 0.8, ...o }));
     st.up = rise(st.down, inside);
     return st;
   }
@@ -754,35 +868,99 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     this.dirty = true;
   }
 
+  /**
+   * How the cue lies for a body to hold it: over cushion, timber and balls with
+   * its whole length, and with room for the fingers wherever the back hand goes
+   * during the stroke. A real cue is hardly ever level either.
+   * @param {number[]} holds  where along the cue the hand may be, best first
+   * @returns {object} the strike, with `elev` as drawn and `hold`
+   */
+  _lie(strike, ball, angle, balls, m, holds, more = 0) {
+    const L = line(strike);
+    const [ca, sa] = [Math.cos(angle), Math.sin(angle)];
+    const ox = ball.x + ca * L.tip[0] - sa * L.tip[1];
+    const oy = ball.y + sa * L.tip[0] + ca * L.tip[1];
+    const least = Math.max(L.se / L.ce, slopeFor(ox, oy, L.z0, angle, balls, CUE.length + 0.015 + more));
+    let best = null;
+    for (const h of holds) {
+      let slope = least;
+      for (let s = h - 0.2; s <= h + 0.33; s += 0.03) slope = Math.max(slope, (clearAt(ox - ca * s, oy - sa * s, sa, ca, 0.0505, 0.045, balls) - L.z0) / s);
+      const cost = (slope - least) * 3 + Math.abs(h - holds[0]) * 0.9;
+      if (!best || cost < best.cost) best = { cost, slope, hold: h };
+    }
+    return { ...strike, elev: Math.atan(best.slope), hold: best.hold };
+  }
+
   /** Work the shot out for one hand: 1 right, -1 left. */
   _try({ ball, angle, strike, balls, place }, m) {
     const [ca, sa] = [Math.cos(angle), Math.sin(angle)];
-    const L = line(strike);
-    const ox = ball.x + ca * L.tip[0] - sa * L.tip[1];
-    const oy = ball.y + sa * L.tip[0] + ca * L.tip[1];
-    const X = (x, y) => ox + ca * x - sa * y * m;
-    const Y = (x, y) => oy + sa * x + ca * y * m;
-    const inside = (x, y) => Math.min(EDGE.x - Math.abs(X(x, y)), EDGE.y - Math.abs(Y(x, y)));
-    const local = (px, py) => [ca * (px - ox) + sa * (py - oy), (ca * (py - oy) - sa * (px - ox)) * m, 0];
-    const sides = (x, y) => {
-      const [px, py] = [X(x, y), Y(x, y)];
-      const [cx, cy] = [clamp(px, -EDGE.x, EDGE.x), clamp(py, -EDGE.y, EDGE.y)];
-      const o = 0.14;
-      return [[cx, EDGE.y + o], [cx, -EDGE.y - o], [EDGE.x + o, cy], [-EDGE.x - o, cy]]
-        .map((p) => local(...p))
-        .sort((p, q) => Math.hypot(p[0] - x, p[1] - y) - Math.hypot(q[0] - x, q[1] - y));
+    /** Everything in the frame of this shot, for a cue lying as `s` says. */
+    const world = (s) => {
+      const L = line(s);
+      const ox = ball.x + ca * L.tip[0] - sa * L.tip[1];
+      const oy = ball.y + sa * L.tip[0] + ca * L.tip[1];
+      const X = (x, y) => ox + ca * x - sa * y * m;
+      const Y = (x, y) => oy + sa * x + ca * y * m;
+      const inside = (x, y) => Math.min(EDGE.x - Math.abs(X(x, y)), EDGE.y - Math.abs(Y(x, y)));
+      const local = (px, py) => [ca * (px - ox) + sa * (py - oy), (ca * (py - oy) - sa * (px - ox)) * m, 0];
+      const sides = (x, y) => {
+        const [px, py] = [X(x, y), Y(x, y)];
+        const [cx, cy] = [clamp(px, -EDGE.x, EDGE.x), clamp(py, -EDGE.y, EDGE.y)];
+        const o = 0.17;
+        return [[cx, EDGE.y + o], [cx, -EDGE.y - o], [EDGE.x + o, cy], [-EDGE.x - o, cy]]
+          .map((p) => local(...p))
+          .sort((p, q) => Math.hypot(p[0] - x, p[1] - y) - Math.hypot(q[0] - x, q[1] - y));
+      };
+      const top = (x, y) => solidAt(X(x, y), Y(x, y), balls);
+      const pen = (p, r) => {
+        const side = inside(p[0], p[1]) + r;
+        if (side <= 0) return 0;
+        if (p[2] < -0.2) {
+          let d = 0;
+          const [wx, wy] = [X(p[0], p[1]), Y(p[0], p[1])];
+          for (const [lx, ly] of LEGS) d = Math.max(d, LEG_R + r - Math.hypot(wx - lx, wy - ly));
+          return d;
+        }
+        const t = top(p[0], p[1]);
+        return Math.max(0, Math.min(side, (t < -1 ? railTop + 0.002 : t) + r - p[2], p[2] + r + 0.2));
+      };
+      // Where an ankle may not be: under the edge, or against a leg of the table.
+      const tread = (x, y, toe = false) => {
+        let d = toe ? -1 : inside(x, y) + 0.075;
+        const [wx, wy] = [X(x, y), Y(x, y)];
+        for (const [lx, ly] of LEGS) d = Math.max(d, LEG_R + (toe ? 0.05 : 0.15) - Math.hypot(wx - lx, wy - ly));
+        return d;
+      };
+      return { L, ox, oy, X, Y, inside, sides, local, top, pen, tread, form: this.form };
     };
-    const spot = place((d) => ({ x: ox - ca * L.ce * d, y: oy - sa * L.ce * d, z: L.z0 + L.se * d }), ca, sa, balls);
-    let st = this._stance(strike, spot.d, spot.floor, inside, sides);
+    let lie = this._lie(strike, ball, angle, balls, m, [1.18, 1.12, 1.24, 1.06, 1, 1.3]);
+    const spotFor = (s) => {
+      const { L, ox, oy } = world(s);
+      return place((d) => ({ x: ox - ca * L.ce * d, y: oy - sa * L.ce * d, z: L.z0 + L.se * d }), ca, sa, balls);
+    };
+    let spot = spotFor(lie);
+    // The cue comes up to the hand, within reason.
+    const want = POSES[0].height + 0.0005 + spot.floor;
+    const { L: L0 } = world(lie);
+    const rise1 = Math.atan2(want - L0.z0, spot.d);
+    if (rise1 > lie.elev && rise1 < Math.max(lie.elev, strike.elev) + 0.09) {
+      lie = { ...lie, elev: rise1 };
+      spot = spotFor(lie);
+    }
+    let w = world(lie);
+    let st = this._stance(lie, spot.d, spot.floor, w, lie.hold);
     if (st.down.strain > 1) {
-      const others = balls.filter((b, i) => i && b.onTable).map((b) => local(b.x, b.y));
-      const r = this._rested(strike, inside, sides, others);
-      if (r.down.strain < st.down.strain) st = r;
-      for (let set = 1; set < SETS.length && st.down.strain > 1.05; set++) {
-        const far = this._rested(strike, inside, sides, others, set);
-        if (far.down.strain < st.down.strain - 0.05) st = far;
+      for (let set = 0; set < SETS.length && (!set || st.down.strain > 1.05); set++) {
+        const at = 1.36 + SETS[set].more * 0.95;
+        const lay = this._lie(strike, ball, angle, balls, m, [at, at - 0.08, at + 0.06, at - 0.16], SETS[set].more);
+        const v = world(lay);
+        const others = balls.filter((b, i) => i && b.onTable).map((b) => v.local(b.x, b.y));
+        const r = this._rested(lay, v, others, set);
+        if (r.down.strain < st.down.strain - (set ? 0.05 : 0)) (st = r), (w = v);
       }
     }
+    const { L, ox, oy, X, Y } = w;
+    st.free = ahead(ox, oy, L.z0, angle, L.se / L.ce, balls);
     return { st, m, ox, oy, X, Y, strain: st.down.strain };
   }
 
@@ -801,8 +979,12 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
       q.setFromEuler(new THREE.Euler(0, Math.PI / 2 - 0.25, Math.PI / 2 - 0.2, "ZYX"));
       const hang = sub(side, through(join(frame(q, [0, 0, 0]), pose.frame), WRIST).toArray());
       q.slerp(new THREE.Quaternion(), smooth(clamp(k * 1.25, 0, 1)));
-      at = lerp(hang, down, k);
-      at[2] += 0.12 * Math.sin(Math.PI * k) * (1 - k);
+      // Over the edge first, high enough, then down on to the table.
+      const there = smooth(clamp(k / 0.84, 0, 1));
+      at = lerp(hang, down, there);
+      at[2] = mix(hang[2], down[2] + 0.075, there) + 0.05 * Math.sin(Math.PI * there);
+      if (st.inside) at[2] = Math.max(at[2], mix(-0.7, railTop + 0.1, smooth(clamp((st.inside(at[0], at[1]) + 0.27) / 0.13, 0, 1))));
+      at[2] = mix(at[2], down[2], smooth(clamp((k - 0.76) / 0.24, 0, 1)));
     }
     const root = join(frame(q, at), pose.frame);
     st.wrist = through(root, WRIST).toArray();
@@ -826,7 +1008,7 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
    * @param {number} chalk  0..1, both hands at the tip
    * @returns what bones() needs; the hands' own places are kept in this.hold
    */
-  _reach(st, pull, k, up = st.up, chalk = 0) {
+  _reach(st, pull, k, up = st.up, chalk = 0, pose = null) {
     const { L } = st;
     const e = smooth(clamp(k, 0, 1));
     const { way, going = 0, swing = 0 } = up;
@@ -838,23 +1020,37 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     const dirDown = [L.ce, 0, -L.se];
     const lean = mix(mix(-0.05, 0.02, chalk), 0.46 - 0.05 * swing, going);
     const dirUp = unit(turned([lean, mix(mix(0.03, 0.03, chalk), -0.1, going), 1]));
-    const dir = unit(lerp(dirUp, dirDown, e));
+    // Sticks are turned level first, beside the body, and then brought forward:
+    // the other way round their ends would sweep through table and legs.
+    const level = smooth(clamp(k / 0.68, 0, 1));
+    const onto = smooth(clamp((k - 0.16) / 0.84, 0, 1));
+    const dir = unit(lerp(dirUp, dirDown, level));
     const holdUp = mix(mix(0.33, 0.47, chalk), 0.72, going);
     // The butt stands beside the right foot, never on it.
     const foot = up.feet[1];
-    const butt = add([foot[0], foot[1], GROUND], turned([mix(0.3, 0.36, chalk), mix(-0.21, 0.06, chalk), 0]));
+    // Nor under the table, if they stand close to it.
+    const [onward, aside] = (st.up ? (st.butt ??= this._room(st, st.up.feet[1], st.up.way, [0.3, -0.21])) : [0.3, -0.21]);
+    const butt = add([foot[0], foot[1], GROUND], turned([mix(onward, onward + 0.06, chalk), mix(aside, 0.06, chalk), 0]));
     const stand = lerp(add(butt, dirUp, CUE.length + 0.016 - holdUp), add(up.hips, turned([0.17 + 0.05 * swing, -0.27, 0.09 + 0.01 * swing])), going);
+    // The follow-through ends before the tip meets anything.
+    pull = Math.max(pull, -(st.free ?? 9));
     const g = L.at(st.hold + pull);
-    const grip = lerp(stand, g, e);
+    const grip = lerp(stand, g, onto);
     // On the way down it passes outside the leg and the face.
     const wide = Math.sin(Math.PI * Math.pow(e, 0.8));
     grip[1] -= 0.17 * wide;
     grip[2] += 0.07 * wide;
-    const hold = mix(holdUp, st.hold, e);
+    const hold = mix(holdUp, st.hold, level);
+    if (level < 0.9) for (const [i, v] of this._off(st, add(grip, dir, hold), dir, CUE.length + 0.015).entries()) grip[i] += v;
+    // Past the body on the way, never through it.
+    const loose = pose && k > 0 ? 1 - smooth(clamp((k - 0.8) / 0.2, 0, 1)) : 0;
+    if (loose) for (const [i, v] of sideways(pose, this.form, add(grip, dir, hold), dir, 0.2, CUE.length + 0.015 + (st.more ?? 0), 0.08, -1).entries()) grip[i] += v * loose;
+    if (e > 0 && e < 1) grip[2] += this._over(st, add(grip, dir, hold), dir, CUE.length + 0.015 + (st.more ?? 0), 0.0145);
     this.cue = { tip: add(grip, dir, hold), dir };
 
     /* the striking hand: forearm and hand hang from the elbow like two links */
-    const nUp = turned([-1, -0.12, mix(-0.5, -0.1, going)]);
+    // Toward where the elbow hangs, so that the cuff leaves the cue.
+    const nUp = unit(lerp(sub(add(up.hips, turned([-0.1, -0.24, 0.16])), stand), turned([-1, -0.12, -0.1]), going));
     let nDown = st.pole ?? [L.se * Math.cos(LEAN), -Math.sin(LEAN), L.ce * Math.cos(LEAN)];
     let cock = 0;
     let elbow = st.elbow ?? null;
@@ -878,11 +1074,17 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     if (st.kind === "rest") {
       // The rest comes up with the hand that holds it.
       // Carried at a slope beside the leg, then laid on the table ahead.
-      const to = unit(lerp(unit(turned([mix(0.06, 0.4, going), 0.1, 1])), st.shaft.map((v) => -v), e));
-      const at = lerp(add(up.hips, turned([0.13 + 0.05 * swing * going, 0.27, 0.05])), st.hand, e);
-      at[2] += 0.16 * Math.sin(Math.PI * e) * (1 - e);
-      left = this._fist(at, to, lerp(turned([-1, 0.1, -0.15]), [-0.55, 0.12, 1], e), -0.6 * e, false);
-      this.rest = { at, to, s: mix(0.8, st.along, e) };
+      const near = st.up ? (st.carry ??= this._room(st, st.up.hips, st.up.way, [0.2, 0.3])) : [0.2, 0.3];
+      const to = unit(lerp(unit(turned([mix(0, 0.4, going), mix(0, 0.1, going), 1])), st.shaft.map((v) => -v), level));
+      const at = lerp(add(up.hips, turned([mix(near[0], 0.13, going) + 0.05 * swing * going, mix(near[1], 0.28, going), 0.05])), st.hand, onto);
+      at[1] += 0.16 * Math.sin(Math.PI * onto) * (1 - 0.5 * onto);
+      at[2] += 0.2 * Math.sin(Math.PI * onto) * (1 - onto);
+      const far = mix(0.8, st.along, level);
+      if (level < 0.9) for (const [i, v] of this._off(st, add(at, to, far), to, st.length).entries()) at[i] += v;
+      if (loose) for (const [i, v] of sideways(pose, this.form, add(at, to, far), to, 0.05, st.length, 0.075, 1).entries()) at[i] += v * loose;
+      if (e > 0 && e < 1) at[2] += this._over(st, add(at, to, far), to, st.length, 0.0135);
+      left = this._fist(at, to, lerp(unit(lerp(sub(add(up.hips, turned([-0.1, 0.24, 0.16])), at), turned([-1, 0.1, -0.15]), going)), [-0.2, 0.1, 1], e), -0.85 * e, false);
+      this.rest = { at, to, s: far };
       left.bend = GRIP.bend;
     } else left = this._bridge(st, e, hang);
     if (chalk > 0) {
@@ -901,8 +1103,99 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
       wristR: right.wrist,
       elbowR: elbow,
       sure: smooth(clamp((k - 0.75) * 4, 0, 1)),
+      pen: st.pen,
+      // The arm that holds a rest stays clear of its stick, beyond the hand.
+      penL: this._beside(st, left.wrist),
+      // The striking arm hangs outside the cue on the way down.
+      penR: this._outside(st, hold, 1 - e),
       poleL: lerp(turned(lerp([-0.95, 0.3, -0.1], [-0.2, 0.7, -0.8], chalk)), [0.05, 0.75, -0.6], e),
       poleR: lerp(turned([-0.55, mix(-0.22, -0.4, chalk), -0.8]), st.pole ?? [-0.35, -0.25, 1], e),
+    };
+  }
+
+  /**
+   * Room for an upright stick beside somebody who stands close to the table: as
+   * near to `want` (ahead of `from`, and to the left) as keeps it outside.
+   */
+  _room(st, from, way, want) {
+    if (!st.inside) return want;
+    const [c, s] = [Math.cos(way), Math.sin(way)];
+    let best = want;
+    let least = Infinity;
+    for (let a = 0.3; a > -0.36; a -= 0.04)
+      for (let k = 0; k < 5; k++) {
+        const b = want[1] + Math.sign(want[1]) * k * 0.05;
+        const deep = st.inside(from[0] + c * a - s * b, from[1] + s * a + c * b) + 0.05;
+        // Not through their own arm and shoulder either.
+        const arm = a < 0.17 && a > -0.2 && Math.abs(b) < 0.39 ? 0.6 : 0;
+        const cost = Math.max(0, deep) * 20 + Math.abs(a - want[0]) + k * 0.06 + arm;
+        if (cost < least) (least = cost), (best = [a, b]);
+      }
+    return best;
+  }
+
+  /** How far a stick carried past the table has to be held away from it. */
+  _off(st, tip, dir, length) {
+    const o = [0, 0, 0];
+    if (!st.inside) return o;
+    for (let it = 0; it < 4; it++) {
+      let deep = 0.004;
+      let where = null;
+      for (let s = 0; s <= length; s += 0.06) {
+        const p = add(add(tip, dir, -s), o);
+        if (p[2] > railTop + 0.03) continue;
+        const d = st.inside(p[0], p[1]) + 0.03;
+        if (d > deep) (deep = d), (where = p);
+      }
+      if (!where || deep > 0.4) break;
+      const e = 1e-3;
+      const gx = (st.inside(where[0] + e, where[1]) - st.inside(where[0] - e, where[1])) / (2 * e);
+      const gy = (st.inside(where[0], where[1] + e) - st.inside(where[0], where[1] - e)) / (2 * e);
+      o[0] -= gx * deep;
+      o[1] -= gy * deep;
+    }
+    return o;
+  }
+
+  /** How far a stick has to be lifted to clear the table: its front end, which
+   *  way that points, how long and how thick it is. */
+  _over(st, tip, dir, length, r) {
+    if (!st.top) return 0;
+    let up = 0;
+    for (let s = 0; s <= length; s += 0.05) {
+      const p = add(tip, dir, -s);
+      const t = st.top(p[0], p[1]);
+      // Below the timber it is beside the table, or under it: that is no lift.
+      if (t > -1 && p[2] > -0.45) up = Math.max(up, t + r + 0.004 - p[2]);
+    }
+    return Math.min(up, 0.3);
+  }
+
+  /** For the back arm: the table, and the cue in front of its hand. */
+  _outside(st, hold, much) {
+    if (!st.pen) return null;
+    const { tip, dir } = this.cue;
+    return (p, r) => {
+      const q = sub(p, tip);
+      const t = clamp(-(q[0] * dir[0] + q[1] * dir[1] + q[2] * dir[2]), 0, CUE.length);
+      return st.pen(p, r) + Math.max(0, r + 0.012 - len(add(q, dir, t))) * smooth(clamp((Math.abs(hold - t) - 0.07) / 0.08, 0, 1)) * much;
+    };
+  }
+
+  /** For the front arm: as deep as it is in the table, in the stick that its
+   *  hand holds, or in the cue beyond the bridge. */
+  _beside(st, wrist) {
+    if (!st.pen) return null;
+    const rest = st.kind === "rest";
+    const [from, to] = rest ? [this.rest.at, this.rest.to] : [this.cue.tip, this.cue.dir];
+    const start = rest ? 0 : -(wrist[0] - from[0]) * to[0] - (wrist[1] - from[1]) * to[1] - (wrist[2] - from[2]) * to[2];
+    const long = rest ? st.length - this.rest.s : CUE.length;
+    return (p, r) => {
+      const q = sub(p, from);
+      const t = clamp(-(q[0] * to[0] + q[1] * to[1] + q[2] * to[2]), rest ? -this.rest.s : 0, long);
+      const off = rest ? Math.abs(t) : t - start;
+      const near = Math.max(0, r + 0.012 - len(add(q, to, t))) * smooth(clamp((off - 0.05) / 0.08, 0, 1));
+      return st.pen(p, r) + near;
     };
   }
 
@@ -971,7 +1264,7 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     const pose = blend(up, st.down, e);
     this.low.value = e;
     this.gaze.value = mix(-0.02, 0.07, e);
-    this.seen = bones(pose, this._reach(st, w.pull, w.down, up, chalk), this.bones);
+    this.seen = bones(pose, this._reach(st, w.pull, w.down, up, chalk, pose), this.bones);
     for (let i = 0; i < COUNT * 3; i++) this.uBone.value[i].fromArray(this.bones, i * 4);
     // Where they are, in the world, for whoever plans the next walk.
     const { X, Y } = this.place;

@@ -3,6 +3,7 @@
  * striking, running, thinking and deciding. Rendering, sound and interface are
  * told what happened; none of them influence the physics or the rules.
  */
+import { lying, room } from "./render/lie.js";
 import {
   BALL,
   TABLE,
@@ -1093,9 +1094,12 @@ export class Game {
   _drawCue(visible = true, leave = 0) {
     const ball = this.state === "run" || this.state === "strike" ? this.stroke.ball : this.sim.balls[0];
     const angle = this.aim.angle + this.turning.x;
-    this.view.setCue(ball, angle, this.cue, this.pull, visible, leave);
+    // As it lies in the hands: over the timber, and never in it.
+    const strike = visible ? lying(ball, angle, this.cue, this.sim.balls) : this.cue;
+    if (visible && this.pull < 0) this.pull = Math.max(this.pull, -room(ball, angle, strike, this.sim.balls));
+    this.view.setCue(ball, angle, strike, this.pull, visible, leave);
     const mine = visible && this.human && !this.practice?.editing && this.state !== "menu";
-    this.view.arms.aim(mine ? { ball: { x: ball.x, y: ball.y, z: ball.z }, angle, strike: this.cue, pull: this.pull, balls: this.sim.balls } : null);
+    this.view.arms.aim(mine ? { ball: { x: ball.x, y: ball.y, z: ball.z }, angle, strike, pull: this.pull, balls: this.sim.balls } : null);
     this.view.dirty = true;
   }
 

@@ -15,6 +15,7 @@ import * as THREE from "../../vendor/three.min.js";
 import { BALL, TABLE } from "../config.js";
 import { POTTED } from "../physics/engine.js";
 import { setRod } from "./lighting.js";
+import { solidAt, topAt } from "./lie.js";
 import { Rest, RESTS, SETS, chooseRest } from "./rest.js";
 import { ANGLES, Hand, Sleeve, WRIST, anglesOf } from "./hands.js";
 import data from "./hands-data.js";
@@ -88,7 +89,10 @@ export const join = (a, b) => {
 };
 export const through = (m, [x, y, z]) => V(m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7], m[8] * x + m[9] * y + m[10] * z + m[11]);
 
-const POSES = data.bridge.map((b) => ({ height: b.height, q: new THREE.Quaternion(...b.q).normalize(), at: b.at, bend: anglesOf(b.bend) }));
+/** The bridge hand from above, metres from the groove: along the cue, and out
+ *  to the side of the fingers. */
+const PALM = [[0.134, 0.012], [0.125, 0.045], [0.12, 0.03], [0.1, -0.005], [0.1, 0.02], [0.1, 0.06], [0.08, 0.04], [0.08, 0.085], [0.055, 0.105], [0.055, -0.02], [0.05, 0.02], [0.045, 0.065], [0.02, -0.02], [0.015, 0.04], [0.015, 0.09], [-0.012, -0.032], [0.02, -0.034], [-0.02, 0.01], [-0.02, 0.065], [-0.05, 0.03], [-0.05, 0.08], [-0.08, 0.02], [-0.08, 0.055], [-0.1, 0.04], [-0.1, 0.08]];
+export const POSES = data.bridge.map((b) => ({ height: b.height, q: new THREE.Quaternion(...b.q).normalize(), at: b.at, bend: anglesOf(b.bend) }));
 export const GRIP = { q: new THREE.Quaternion(...data.grip.q).normalize(), at: data.grip.at, bend: anglesOf(data.grip.bend) };
 export const GRIP_FRAME = frame(GRIP.q, GRIP.at, -1);
 export const GRIP_WRIST = through(GRIP_FRAME, WRIST);
@@ -195,34 +199,40 @@ export class Arms {
   }
 
   /** Where to put the bridge: near the ball, on cloth or rail but not half on
-   *  each, at a height the hand can make, and clear of other balls. */
+   *  each, at a height the hand can make, and clear of other balls. The whole
+   *  hand is tried on the table as it is, not only its middle. */
   _place(at, ca, sa, balls) {
     const low = POSES[0].height;
     const high = POSES[POSES.length - 1].height;
     const m = this.mirror;
     let best = null;
-    for (let d = 0.12; d <= 0.421; d += 0.02) {
+    for (let d = 0.1; d <= 0.441; d += 0.02) {
       const o = at(d);
-      const past = (x, y) => Math.max(Math.abs(o.x + ca * x - sa * y * m) - HL, Math.abs(o.y + sa * x + ca * y * m) - HW); // beyond the cushion's nose
-      const tips = past(0.1, 0.02);
-      const knuckle = past(0, 0.02);
-      const heel = past(-0.085, 0.05);
+      let floor = 0;
+      let [on, all] = [0, 0];
+      // On a very low cue the hand lies beside it: try it there.
+      const beside = Math.max(0, low - o.z) * 0.9;
+      for (const [x, y] of PALM) {
+        const v = (y + beside) * m;
+        const z = topAt(o.x + ca * x - sa * v, o.y + sa * x + ca * v, true);
+        if (z > floor) floor = z;
+        if (z > 0) on++;
+        if (z >= 0) all++;
+      }
       let cost = Math.abs(d - BRIDGE) * 2 + (this.spot && Math.abs(d - this.spot.d) < 0.001 ? 0 : 0.08);
-      const rail = knuckle > 0;
-      const floor = rail ? railTop + 0.0008 : 0;
-      if (rail) cost += Math.max(0, -0.035 - tips) * 14 + Math.max(0, knuckle - 0.12) * 16 + 0.04;
-      else cost += Math.max(0, heel) * 20;
+      // Half on the timber and half in the air over the cloth is awkward.
+      if (floor > 0) cost += 0.06 + 0.7 * Math.min(1, (all - on) / PALM.length);
       const h = o.z - floor;
-      cost += Math.max(0, h - high) * 25 + Math.max(0, low - 0.014 - h) * 25;
+      cost += Math.max(0, h - high) * 25 + Math.max(0, low - 0.012 - h) * 25;
       for (let i = 1; i < balls.length; i++) {
         const b = balls[i];
         if (b.state >= POTTED) continue;
         const dx = b.x - o.x;
         const dy = b.y - o.y;
-        const u = clamp(dx * ca + dy * sa, -0.1, 0.09);
-        const v = clamp((dy * ca - dx * sa) * m, -0.015, 0.075);
-        const gap = Math.hypot(dx * ca + dy * sa - u, (dy * ca - dx * sa) * m - v) - R;
-        if (gap < 0.004) cost += 1.2 + (0.004 - gap) * 10;
+        const u = clamp(dx * ca + dy * sa, -0.105, 0.105);
+        const v = clamp((dy * ca - dx * sa) * m - beside, -0.03, 0.112);
+        const gap = Math.hypot(dx * ca + dy * sa - u, (dy * ca - dx * sa) * m - beside - v) - R;
+        if (gap < 0.003) cost += 1.2 + (0.003 - gap) * 10;
       }
       if (!best || cost < best.cost) best = { cost, d, floor };
     }
@@ -295,12 +305,12 @@ export class Arms {
 
   /** The rest in place of the bridge hand: lying ahead, its stick coming back
    *  past the player's side. In the frame of the shot, like all the rest. */
-  _rest(dt, fresh, { at, ce, balls, out, inside, lift }) {
-    const r = chooseRest(at, balls, ce);
-    const joint = V(r.base[0], r.base[1], RESTS[r.kind].at + r.lift);
+  _rest(dt, fresh, { at, ce, balls, out, top, lift }) {
+    const r = chooseRest(at, balls, ce, top);
+    const joint = V(r.base[0], r.base[1], RESTS[r.kind].join + r.lift);
     const { stick } = SETS[0];
     let slope = (0.0135 - joint.z) / stick;
-    for (let s = 0.2; s < stick; s += 0.05) if (inside(joint.x + r.dir[0] * s, joint.y + r.dir[1] * s) < 0.045) slope = Math.max(slope, (railTop + 0.0135 - joint.z) / s);
+    for (let s = 0.08; s < stick; s += 0.04) slope = Math.max(slope, (top(joint.x + r.dir[0] * s, joint.y + r.dir[1] * s) + 0.0145 - joint.z) / s);
     const dir = V(r.dir[0], r.dir[1], slope).normalize();
     // It slides to a better place rather than jump there.
     const k = fresh || !this.lain ? 1 : 1 - Math.exp(-dt / 0.07);
@@ -459,11 +469,11 @@ export class Arms {
       for (const i of [1, 2, 3, 5]) setRod(i, null);
       const others = [];
       for (let i = 1; i < balls.length; i++) if (balls[i].state < POTTED) others.push([ca * (balls[i].x - ox) + sa * (balls[i].y - oy), (ca * (balls[i].y - oy) - sa * (balls[i].x - ox)) * m]);
-      const inside = (x, y) => {
+      const top = (x, y) => {
         const p = out(V(x, y, 0));
-        return Math.min(HL - Math.abs(p.x), HW - Math.abs(p.y));
+        return solidAt(p.x, p.y, balls);
       };
-      busy = this._rest(dt, fresh || swapped, { at: (s) => oz + se * s, ce, balls: others, out, inside, lift: 0.1 * (1 - down) + 0.16 * off + 0.05 * gone }) || busy;
+      busy = this._rest(dt, fresh || swapped, { at: (s) => oz + se * s, ce, balls: others, out, top, lift: 0.1 * (1 - down) + 0.16 * off + 0.05 * gone }) || busy;
     }
     setRod(6, out(g), 0.03, w2, 0.03);
     setRod(7, w2, 0.033, e2, 0.045);
