@@ -11,6 +11,14 @@ export const FLOOR = -TABLE.height;
 /** Half-size of the playing area, to the perimeter boards. */
 export const PIT = { x: 4.75, y: 3.75, cut: 1.15 };
 export const BOARD = { h: 0.86, lift: 0.05 };
+/** The players' chairs: middle of the seat, and the way it faces. The first is
+ *  yours. They stand where nobody plays a shot. */
+export const SEATS = [
+  { x: -2.0, y: 2.72, way: -1.05 },
+  { x: -2.0, y: -2.72, way: 1.05 },
+];
+/** Height of the cushion over the floor, and where its front is. */
+export const SEAT = { height: 0.485, ahead: 0.37 };
 
 const DEPTH = 0.82; // row to row
 const PITCH = 0.55; // seat to seat

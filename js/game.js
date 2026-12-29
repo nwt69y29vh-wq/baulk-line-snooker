@@ -46,6 +46,7 @@ const PACES = {
   quick: { wide: 0, near: 0.5, chalk: 0, swings: 1 },
 };
 const CHALK = 1.9; // seconds
+const RISE = 1.25; // to get up from the chair
 /** How much of the guide to work out, for each setting. */
 const GUIDE = { none: "off", minimal: "line", standard: "short", full: "both" };
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -414,11 +415,14 @@ export class Game {
     this.practise = matchMedia("(prefers-reduced-motion:reduce)").matches ? -1 : 0;
     if (this.human) {
       this.state = "aim";
+      this._seats();
       this.tellPlayer();
     } else {
       this.state = "think";
       this.swing = null;
+      this.ready_ = null;
       this.watched = false;
+      this._seats();
       this._wait();
       if (this.net) this.plan = "wait";
       else this.plan = this.ai.wantsToConcede(this.frame) ? "concede" : this.ai.plan(sim, this.frame);
@@ -611,6 +615,7 @@ export class Game {
     this.before();
     this.view.guides.show(null);
     this.view.guides.setHand(null);
+    this.ui.hush();
     this.state = "strike";
     this.story = null;
     this.cheer = 0;
@@ -679,6 +684,35 @@ export class Game {
 
   /* -------------------------------------------- who is at the table */
 
+  /**
+   * A turn begins, or somebody has to choose: whoever is not wanted goes back
+   * to their chair, and the referee makes room.
+   */
+  _seats() {
+    const { company } = this.view;
+    if (!company) return;
+    company.heard ??= (x, y) => this.sound.step(this._pan(x, y), 0.35);
+    if (!this.frame) return company.empty();
+    const who = this.frame.player;
+    if (this.fresh !== this.frame) {
+      // A new frame, or an old one taken up again: everybody in their place.
+      this.fresh = this.frame;
+      for (const i of [0, 1]) {
+        company.players[i].wear(this._outfit(i));
+        company.sit(i);
+      }
+      company.clear({ x: this.sim.balls[0].x, y: this.sim.balls[0].y, angle: this.aim.angle }, true);
+      company.referee.invite(company.front(who));
+    }
+    company.leave(1 - who, this.human);
+    if (this.human) {
+      this.view.turn(who);
+      company.hide(who);
+      const c = this.sim.balls[0];
+      company.clear({ x: c.x, y: c.y, angle: this.aim.angle });
+    }
+  }
+
   /** Are there people to be seen, from the cameras in use? */
   get peopled() {
     const { view, settings } = this;
@@ -694,27 +728,28 @@ export class Game {
     const who = this.frame?.player ?? 0;
     this.person = null;
     if (!this.peopled) return;
-    const p = view.player;
+    const p = view.turn(who);
     p.wear(this._outfit(who));
+    view.company?.take(who);
     const at = { ball: { x: sim.balls[0].x, y: sim.balls[0].y, z: R }, angle, strike, balls: sim.balls, place: (...a) => view.arms._place(...a), walk, distant: !walk };
     if (p.address(at)) this.person = { who, k: walk ? 0 : 1, t: 0, seen: 1 };
-    this.lastSeen = this.person ? who : -1;
+    if (walk) view.company?.clear({ ...at.ball, angle });
   }
 
-  /** The computer is choosing: its player waits where the last shot was
-   *  played, or comes from the chairs at the side. */
+  /** The computer is choosing, or the other phone is: its player waits where
+   *  the last shot was played, or gets up from the chair. */
   _wait() {
     const who = this.frame.player;
-    if (!this.peopled) return void (this.person = null);
-    if (this.person?.who === who) return void Object.assign(this.person, { k: 0, t: 0, walk: null });
-    const p = this.view.player;
+    const { view } = this;
+    const { company } = view;
+    if (!this.peopled || !company) return void (this.person = null);
+    if (this.person?.who === who && company.at[who] === "table") return void Object.assign(this.person, { k: 0, t: 0, walk: null });
+    const p = view.turn(who);
     p.wear(this._outfit(who));
-    const same = this.lastSeen === who && p.now;
-    // On their feet in front of the chair, facing the table.
-    if (same) p.post(p.now.x, p.now.y, p.now.way);
-    else p.post(who ? -0.7 : -1.5, 2.15, -Math.PI / 2 - 0.15);
-    this.person = { who, k: 0, t: 0, seen: 0 };
-    this.lastSeen = who;
+    // On the way to the chair already? Then they stop there, and turn back.
+    const home = company.at[who] === "leave" ? company.t[who] : null;
+    this.person = { who, k: 0, t: 0, seen: 1, sit: company.k[who], home };
+    company.call(who);
   }
 
   /** What you wear, for the television and for your portrait. */
@@ -736,6 +771,7 @@ export class Game {
   /** Down for the shot; up again, and watching, once it is played. */
   _attend(dt) {
     const { person, view } = this;
+    this._around();
     const played = ["run", "pause", "await"].includes(this.state) && !!this.stroke;
     if (person && !played && this.state !== "think" && this.state !== "strike") this.person = null;
     if (!this.person || !this.peopled) {
@@ -747,12 +783,29 @@ export class Game {
       if (person.t > this.stroke.plan.hold + 0.5) person.k = Math.max(0, person.k - dt / 1.35);
     }
     person.seen = Math.min(1, person.seen + dt / 0.35);
+    if (person.sit > 0) person.sit = Math.max(0, person.sit - dt / RISE);
+    // Finishing the way to the chair before turning back.
+    if (person.home != null && !this.swing) {
+      person.walk = person.home += dt;
+      if (!(person.home < view.player.route?.time)) person.home = person.walk = null;
+    }
     const { mode } = view.rig;
     const clear = !view.player.blocks || (this.state === "think" && person.k === 0);
     const show = mode === "tv" ? 1 : mode === "main" && clear ? person.seen : 0;
     const hit = this.sim.balls[(played && this.story?.hit) || 0];
     const watch = person.k < 1 ? (hit.onTable ? hit : this.sim.balls[0]) : null;
-    view.body = { walk: person.walk ?? null, down: person.k, pull: this.pull, chalk: person.chalk ?? 0, show, far: mode === "main", watch: watch && { x: watch.x, y: watch.y } };
+    view.body = { walk: person.walk ?? null, sit: person.sit ?? 0, rising: true, down: person.k, pull: this.pull, chalk: person.chalk ?? 0, show, far: mode === "main", watch: watch && { x: watch.x, y: watch.y } };
+  }
+
+  /** What the others in the hall look at, if they are to be seen. */
+  _around() {
+    const { view } = this;
+    const on = !!this.frame && this.settings.players && this.state !== "menu" && view.rig.mode !== "top";
+    const b = this.sim.balls;
+    // The ball that was played at, once it runs; otherwise the white.
+    const hit = (this.state === "run" && this.story?.hit) || 0;
+    const at = b[hit].onTable ? b[hit] : b[0];
+    view.around = on ? { watch: { x: at.x, y: at.y } } : null;
   }
 
   /** Still at the table, seeing the ball leave the tip? */
@@ -864,6 +917,7 @@ export class Game {
   _dropped(id) {
     const { story, frame } = this;
     this.view.dirty = true;
+    if (id) this.view.company?.referee.potted();
     if (id === 0) return this.react("sigh", 0.9);
     const good = !frame || this.legal.includes(id) || id === frame.nominated;
     if (!good || this.director.out.inOff) return;
@@ -913,6 +967,7 @@ export class Game {
     this._tally(r);
     this.sync();
     this._audience(r, before);
+    if (r.foul && !r.frameOver) this.view.company?.referee.foul();
     this.ui.ruling(r, before);
     if (r.frameOver) return this._frameOver();
     if (r.respotBlack) {
@@ -923,6 +978,7 @@ export class Game {
       this._placeForDecision();
       if (this.human) {
         this.state = "decide";
+        this._seats();
         this.ui.refresh();
         this.ui.askAfterFoul(r);
       } else if (this.net) {
@@ -1001,6 +1057,7 @@ export class Game {
     this.view.rig.hurry();
     if (this.wait?.short) this.wait.t = 0;
     // Seen enough of the walk: straight to the shot.
+    if (this.state === "think" && this.person?.sit) this.person.sit = Math.min(this.person.sit, 0.3);
     if (this.state === "think" && this.swing?.down) this.swing.t = Math.max(this.swing.t, this.swing.down);
   }
 
@@ -1020,7 +1077,7 @@ export class Game {
     this.plan = null;
     if (m.on) this.frame.nominate(m.on);
     this.speed = m.v;
-    this._go({ angle: m.a, power: m.p, side: m.s, height: m.h, elev: m.e });
+    this.ready_ = { angle: m.a, power: m.p, side: m.s, height: m.h, elev: m.e };
   }
   /** And this is how it ended for them. */
   theirResult({ balls, shot, after }) {
@@ -1128,8 +1185,18 @@ export class Game {
     if (this.net) this.net.mark({ match: structuredClone(match), saved: { marks: [], frame: frame.save(), balls: layout(this.sim.balls) }, over: true });
     else saveMatch(null);
     this.saved = null;
+    this._applaudWinner();
     this.ui.refresh();
     this.ui.frameOver({ done, winner: frame.winner });
+  }
+
+  /** Back to the chairs; the referee gives the frame. */
+  _applaudWinner() {
+    const { company } = this.view;
+    if (!company) return;
+    this.person = null;
+    for (const i of [0, 1]) company.leave(i, false);
+    company.referee.finish(company.front(this.frame.winner));
   }
 
   nextFrame() {
@@ -1202,11 +1269,18 @@ export class Game {
             this.sync();
           }
           if (this.frame.mustNominate) this.frame.nominate(c.nominate);
-          this._go(c);
+          this.ready_ = c;
           break;
         }
       } while (performance.now() < until);
       return;
+    }
+    if (this.ready_) {
+      // On their feet first.
+      if (this.person?.sit > 0.03) return;
+      const c = this.ready_;
+      this.ready_ = null;
+      this._go(c);
     }
     // Walk round to the line, settle, and play.
     const s = this.swing;
@@ -1249,7 +1323,9 @@ export class Game {
     // On an upright phone they may be out of the picture to begin with: start
     // where they come into it, and never chalk where nobody can see.
     const from = this._enters(long);
-    s.chalk = !still && from === 0 && Math.random() < pace.chalk ? CHALK : 0;
+    // Somebody in the way is another reason to stop and chalk.
+    const wait = this.view.company?.crossing(this.frame.player);
+    s.chalk = !still && from === 0 && (wait || Math.random() < pace.chalk) ? CHALK : 0;
     s.from = this.settings.closeups ? Math.min(from, Math.max(0, long - pace.near)) : 0;
     // The main camera follows the start of the walk; the close-up the end.
     const wide = still || !this.settings.closeups ? 0 : Math.min(pace.wide, Math.max(0, long - pace.near - s.from));

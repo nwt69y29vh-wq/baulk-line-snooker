@@ -91,6 +91,8 @@ export class View {
     this.bright = 1;
     this.player = null; // see invite()
     this.body = null; // how they are standing
+    this.company = null; // the two players and the referee
+    this.around = null; // what everybody else is looking at; null to hide them
 
     this.dirty = true;
     this.scale = Math.min(window.devicePixelRatio || 1, 2);
@@ -198,14 +200,31 @@ export class View {
   /** Somebody to play the shots, seen from outside. Fetched once the game is
    *  up, so that nobody waits for them. */
   async invite() {
-    const { Player } = await import("./player.js");
-    const p = new Player();
-    await p.dress();
-    this.scene.add(p.group);
-    // Have the shaders ready before they are needed, without showing anybody.
-    p.group.visible = false;
-    await this.renderer.compileAsync?.(p.group, this.camera, this.scene).catch(() => {});
-    this.player = p;
+    const [{ Player }, { Company, Referee }] = await Promise.all([import("./player.js"), import("./company.js")]);
+    const company = new Company(this.scene, this.cue);
+    const pause = () => new Promise((r) => setTimeout(r, 30)); // one at a time
+    for (const i of [0, 1]) {
+      const p = new Player();
+      await p.dress();
+      p.group.visible = false;
+      company.add(p, i);
+      // Have the shaders ready before they are needed, without showing anybody.
+      if (!i) await this.renderer.compileAsync?.(p.group, this.camera, this.scene).catch(() => {});
+      await pause();
+    }
+    const r = new Referee();
+    r.wear({ skin: "fair", shirt: "white", vest: "black", hair: "grey", hand: "right", build: "ref" });
+    await r.dress();
+    r.group.visible = false;
+    company.judge(r);
+    this.company = company;
+    this.player = company.players[0];
+  }
+
+  /** Whose turn it is to be `player`. */
+  turn(who) {
+    if (this.company) this.player = this.company.players[(this.company.active = who)];
+    return this.player;
   }
 
   /** Whoever is at the table has the cue in their hands. */
@@ -409,8 +428,11 @@ export class View {
     }
     this.wasMain = rig.mode === "main";
     const arms = this.arms.update(dt, { position: this.camera.position, ready: rig.addressing, down: rig.mode === "cue" ? 1 - rig.stance : 1, leave: rig.mode === "main" ? 1 : this.stroke?.leave ?? 0 });
-    const person = !!this.player?.update(dt, this.body);
-    const held = !!this.player?.group.visible;
+    const { company } = this;
+    const others = company ? company.update(dt, this.around && { ...this.around, camera: this.camera }) : false;
+    const mine = !company || company.at[company.active] === "table";
+    const person = mine && !!this.player?.update(dt, this.body);
+    const held = mine && !!this.player?.group.visible;
     if (this.cue.visible !== (held || !!this.stroke)) {
       this.cue.visible = !this.cue.visible;
       if (!this.cue.visible) setRod(0, null);
@@ -419,7 +441,7 @@ export class View {
     if (held) person && this._carryCue();
     else this._placeCue();
     const marked = this.marks.due(dt);
-    return this.chalk.update(dt) || crowd || arms || person || marked;
+    return this.chalk.update(dt) || crowd || arms || person || others || marked;
   }
 
   /**
@@ -441,7 +463,7 @@ export class View {
       b.uniforms.uMap.value = b.map;
       b.uniforms.uStep.value.set(this.h / this.w, 1);
     }
-    const hall = [arena.group, crowd.mesh];
+    const hall = [arena.group, crowd.mesh, ...(this.company?.others() ?? [])];
     const rest = scene.children.filter((c) => c.visible && !c.isLight && !hall.includes(c));
     for (const c of rest) c.visible = false;
     const k = 1 / r.getPixelRatio();

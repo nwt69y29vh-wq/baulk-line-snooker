@@ -12,7 +12,7 @@ import * as THREE from "../../vendor/three.min.js";
 import { CANOPY, uUnder } from "./lighting.js";
 import { boardTexture, paintScreen, SCREEN, screenTexture, STRIP } from "./boards.js";
 import { carpetTexture } from "./textures.js";
-import { aisles, AISLE, Bake, BLOCKS, BOARD, FLOOR, hue, light, lin, PIT, pillow, pool, row, spot, uHall, wash } from "./venue.js";
+import { aisles, AISLE, Bake, BLOCKS, BOARD, SEATS, FLOOR, hue, light, lin, PIT, pillow, pool, row, spot, uHall, wash } from "./venue.js";
 
 export { PIT } from "./venue.js";
 
@@ -602,25 +602,29 @@ export class Arena {
     const hide = lin("#4c5568", 1.25);
     const seam = lin("#8b93a4", 0.6);
     const wood = lin("#6b3a22", 0.8);
-    const y = 3.18;
+    // Its opening looks along -y until it is turned to face the table.
+    const face = (way) => way + Math.PI / 2;
     // The shell of the chair: a padded wall turned part of the way round.
     const wall = [[0.27, 0.16], [0.27, 0.66], [0.285, 0.71], [0.315, 0.725], [0.345, 0.71], [0.36, 0.66], [0.345, 0.12], [0.27, 0.12]].map(([r, h]) => new THREE.Vector2(r, h));
     const tub = new THREE.LatheGeometry(wall, 22, Math.PI * 0.36, Math.PI * 1.28).rotateX(Math.PI / 2);
-    for (const x of [-1.9, 0.1]) {
+    for (const { x, y, way } of SEATS) {
       const at = vec(x, y, FLOOR);
-      s.add(tub, hide, at, 0);
-      s.add(pillow(0.5, 0.5, 0.17, 0.07, 5), hide, vec(x, y - 0.04, FLOOR + 0.4));
+      s.add(tub, hide, at, face(way));
+      s.add(pillow(0.5, 0.5, 0.17, 0.07, 5), hide, vec(x + 0.04 * Math.cos(way), y + 0.04 * Math.sin(way), FLOOR + 0.4), face(way));
       s.add(new THREE.CylinderGeometry(0.035, 0.035, 0.12, 10).rotateX(Math.PI / 2), seam, vec(x, y, FLOOR + 0.08));
       s.add(new THREE.CylinderGeometry(0.25, 0.27, 0.03, 24).rotateX(Math.PI / 2), seam, vec(x, y, FLOOR + 0.015));
     }
-    const t = vec(-0.9, y + 0.06, FLOOR);
-    s.add(new THREE.CylinderGeometry(0.29, 0.29, 0.03, 30).rotateX(Math.PI / 2), wood, t.clone().add(vec(0, 0, 0.58)));
-    s.add(new THREE.CylinderGeometry(0.025, 0.025, 0.56, 10).rotateX(Math.PI / 2), seam, t.clone().add(vec(0, 0, 0.29)));
-    s.add(new THREE.CylinderGeometry(0.17, 0.19, 0.025, 24).rotateX(Math.PI / 2), seam, t.clone().add(vec(0, 0, 0.012)));
+    // A small table beside each, with water.
     const glass = lin("#a9c4d6", 0.7);
-    for (const [dx, dy, r, h] of [[-0.06, 0.08, 0.042, 0.23], [0.06, -0.06, 0.032, 0.12], [-0.15, -0.05, 0.032, 0.12]])
-      s.add(new THREE.CylinderGeometry(r, r * 0.88, h, 16).rotateX(Math.PI / 2), glass, t.clone().add(vec(dx, dy, 0.595 + h / 2)));
-    s.add(pillow(0.16, 0.2, 0.035, 0.015, 3), lin("#e9e6df", 0.8), t.clone().add(vec(0.16, 0.08, 0.612)), 0.3);
+    for (const { x, y } of SEATS) {
+      const t = vec(x - 0.66, y - 0.1 * Math.sign(y), FLOOR);
+      s.add(new THREE.CylinderGeometry(0.2, 0.2, 0.026, 28).rotateX(Math.PI / 2), wood, t.clone().add(vec(0, 0, 0.56)));
+      s.add(new THREE.CylinderGeometry(0.02, 0.02, 0.54, 10).rotateX(Math.PI / 2), seam, t.clone().add(vec(0, 0, 0.28)));
+      s.add(new THREE.CylinderGeometry(0.14, 0.155, 0.022, 24).rotateX(Math.PI / 2), seam, t.clone().add(vec(0, 0, 0.011)));
+      for (const [dx, dy, r, h] of [[-0.06, 0.05, 0.036, 0.22], [0.06, -0.04, 0.03, 0.12]])
+        s.add(new THREE.CylinderGeometry(r, r * 0.88, h, 16).rotateX(Math.PI / 2), glass, t.clone().add(vec(dx, dy, 0.573 + h / 2)));
+      s.add(pillow(0.13, 0.15, 0.03, 0.013, 3), lin("#e9e6df", 0.8), t.clone().add(vec(0.05, 0.09, 0.588)), 0.3);
+    }
   }
 
   /** Two television cameras in the corners at the baulk end. */

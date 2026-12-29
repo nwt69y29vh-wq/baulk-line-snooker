@@ -70,7 +70,9 @@ function round(from, to) {
 /**
  * @param {object} from  { x, y, way, feet, toes } in the world
  * @param {object} up    the standing pose to arrive in, in the frame of the shot
- * @param {object} w     that frame: { X, Y, local, angle, m }
+ * @param {object} w     that frame: { X, Y, local, angle, m }; and `about`, to
+ *                       walk up to the place anyhow and turn round on it, as
+ *                       people do in front of a chair
  */
 export class Walk {
   constructor(from, up, w) {
@@ -81,6 +83,7 @@ export class Walk {
     const behind = outside([goal[0] - turn[0] * 0.5, goal[1] - turn[1] * 0.5]);
     let pts = [...round(outside([from.x, from.y]), behind), goal];
     pts[0] = [from.x, from.y];
+    if (w.about) pts = [[from.x, from.y], ...round(outside([from.x, from.y]), goal).slice(1)];
     if (Math.hypot(goal[0] - from.x, goal[1] - from.y) < 0.75) pts = [pts[0], goal];
     // Cut the corners, three times over.
     for (let k = 0; k < 3; k++) pts = pts.flatMap((p, i) => (i ? [[mix(pts[i - 1][0], p[0], 0.25), mix(pts[i - 1][1], p[1], 0.25)], [mix(pts[i - 1][0], p[0], 0.75), mix(pts[i - 1][1], p[1], 0.75)]] : [p])).concat([pts[pts.length - 1]]);
@@ -88,7 +91,18 @@ export class Walk {
     this.pts = pts;
     this.run = [0];
     for (let i = 1; i < pts.length; i++) this.run.push(this.run[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
-    const L = (this.length = this.run[this.run.length - 1]);
+    /* turning round at the end counts as so much more of the way */
+    const gone = this.run[this.run.length - 1];
+    this.spin = 0;
+    this.tail = 0;
+    if (w.about) {
+      this.length = gone;
+      this.up = up;
+      this.last = gone > 0.05 ? this.heading(Math.max(0, gone - 0.3)) : close((from.way - w.angle) * w.m, up.way);
+      this.spin = up.way - this.last;
+      this.tail = 0.34 * Math.abs(this.spin);
+    }
+    const L = (this.length = gone + this.tail);
     // How long it takes: gather pace, walk, slow down.
     const top = (this.top = Math.min(PACE, Math.sqrt((2 * L) / (1 / START + 1 / STOP))));
     this.t1 = top / START;
@@ -103,12 +117,21 @@ export class Walk {
     const n = even > 0.3 ? Math.max(1, Math.round(even / STEP)) : 0;
     const D = (this.step = n ? even / n : STEP);
     this.falls = [];
-    for (let i = 1; i <= n; i++) {
-      const foot = (n - i) % 2; // 0 left, 1 right
-      const [x, y] = this.at(i * D);
-      const h = this.heading(i * D);
+    /* and shorter ones while turning on the spot */
+    const strides = [];
+    if (this.tail) {
+      const m = gone > 0.3 ? Math.max(1, Math.round(gone / STEP)) : 0;
+      for (let i = 1; i <= m; i++) strides.push((i * gone) / m);
+      const k = Math.max(0, Math.round((this.tail - 0.42) / 0.3));
+      for (let i = 1; i <= k; i++) strides.push(gone + (i * (this.tail - 0.42)) / k);
+    } else for (let i = 1; i <= n; i++) strides.push(i * D);
+    for (let i = 1; i <= strides.length; i++) {
+      const s = strides[i - 1];
+      const foot = (strides.length - i) % 2; // 0 left, 1 right
+      const [x, y] = this.at(s);
+      const h = this.heading(s);
       const o = foot ? -0.085 : 0.085;
-      this.falls.push({ foot, s: i * D, at: [x - Math.sin(h) * o, y + Math.cos(h) * o, GROUND + ANKLE], toe: h + (foot ? -0.13 : 0.13) });
+      this.falls.push({ foot, s, at: [x - Math.sin(h) * o, y + Math.cos(h) * o, GROUND + ANKLE], toe: h + (foot ? -0.13 : 0.13) });
     }
     for (const [foot, s] of [[1, L - 0.1], [0, L + 0.2]]) this.falls.push({ foot, s: Math.max(s, 0.02 + 0.02 * this.falls.length), at: up.feet[foot], toe: up.toes[foot] });
     this.falls.forEach((q, i) => {
@@ -138,6 +161,7 @@ export class Walk {
   }
   /** Which way the path goes there, looking a little ahead. */
   heading(s) {
+    if (this.tail && s > this.length - this.tail - 0.3) return this.last + this.spin * ramp(s, this.length - this.tail - 0.1, this.length - 0.05);
     const a = this.at(Math.max(0, s - 0.12));
     const b = this.at(Math.min(this.length, s + 0.2));
     const h = Math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-4 ? this.up.way : Math.atan2(b[1] - a[1], b[0] - a[0]);
@@ -216,7 +240,7 @@ export class Walk {
   pose(t) {
     const { up, length: L, step: D } = this;
     const [s, v] = this.gone(t);
-    const going = clamp(v / 1.1, 0, 1);
+    const going = clamp(v / 1.1, 0, 1) * (this.tail ? 1 - ramp(s, L - this.tail - 0.5, L - this.tail + 0.1) : 1);
     const [x, y] = this.at(s);
     const [l, r] = [this._foot(0, s), this._foot(1, s)];
     // One turn of the cycle is two steps; a left foot lands at a peak.

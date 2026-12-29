@@ -12,7 +12,8 @@ import { BALL, CUE, TABLE } from "../config.js";
 import { setRod, surface } from "./lighting.js";
 import { reliefTexture } from "./textures.js";
 import { ANGLES, Hand, WRIST } from "./hands.js";
-import { BRIDGE, POSES, bridgeFor, GRIP, GRIP_FRAME, GRIP_WRIST, HANG, SHIRTS, SKINS, frame, join, through } from "./arms.js";
+import { BRIDGE, EASY, POSES, bridgeFor, GRIP, GRIP_FRAME, GRIP_WRIST, HANG, SHIRTS, SKINS, frame, join, through } from "./arms.js";
+import { SEAT } from "./venue.js";
 import { EDGE, GIRTH, GROUND, HIP, add, blend, bones, idle, len, lerp, rise, sideways, solve, sub, tangle, unit } from "./stance.js";
 import { Walk } from "./walk.js";
 import { Hair } from "./hair.js";
@@ -464,6 +465,34 @@ const BODY = `
 export const VESTS = { navy: "#1c2a4a", burgundy: "#4d1622", black: "#191a1e", coal: "#2b2c31", grey: "#4a4d55", green: "#17382c" };
 export const HAIRS = { jet: "#3a251f", reid: "#432b20", cass: "#5e4533", dark: "#1d1511", brown: "#4a2f1d", fair: "#8a6237", grey: "#77736d" };
 
+/**
+ * On a chair, or on the way there and back. The feet stay where they are.
+ * @param {object} up     standing in front of it
+ * @param {number} s      1 seated, 0 standing
+ * @param {boolean} rising  getting up leans further forward than sitting down
+ */
+function seated(up, s, rising) {
+  const way = up.hip[0];
+  const [c, z] = [Math.cos(way), Math.sin(way)];
+  // The body goes forward over the feet before it goes up, and comes down
+  // behind them.
+  const back = smooth(clamp((s - 0.12) / 0.72, 0, 1));
+  const low = smooth(clamp(s / 0.86, 0, 1));
+  const lean = Math.sin(Math.PI * clamp(s * 1.02, 0, 1)) * (rising ? 0.62 : 0.5);
+  const at = [up.hips[0] - c * SEAT.ahead * back, up.hips[1] - z * SEAT.ahead * back, mix(up.hips[2], GROUND + SEAT.height + 0.092, low)];
+  const e = smooth(s);
+  return {
+    hips: at,
+    hip: [way, mix(up.hip[1], 1.74, e) - lean * 0.55, up.hip[2] * (1 - e)],
+    back: [up.back[0], mix(up.back[1], 1.6, e) - lean, up.back[2] * (1 - e)],
+    look: [up.look[0], up.look[1] - lean * 0.35, 0],
+    nod: unit(lerp(up.nod, [Math.cos(way) * 0.25, Math.sin(way) * 0.25, 1], e)),
+    feet: up.feet,
+    toes: up.toes,
+    pitch: up.pitch,
+  };
+}
+
 /** A direction turned about the upright. */
 const yawed = ([x, y, z], a) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a), z];
 /** Ways of bringing a stick down beside the body: turned, and held further out. */
@@ -477,6 +506,8 @@ const STOUT = { club: [0.008, 0.016, 0.008], pro: [0.002, 0.01, 0.003], deep: [0
 /** How the back arm hangs over the cue. */
 const LEAN = 0.09;
 
+/** A left hand laid flat, fingers along x, the palm down. */
+const FLAT = frame(POSES[0].q, POSES[0].at);
 /** The same fist as a left hand: mirrored end to end along the stick. */
 const LEFT_FIST = GRIP_FRAME.map((v, i) => (i < 4 ? -v : v));
 
@@ -919,6 +950,25 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
   }
 
   /**
+   * Walk to a place away from the table and turn to face `way` there.
+   * @returns {number} how long that takes, seconds
+   */
+  go(x, y, way) {
+    const from = this.now;
+    this.post(x, y, way);
+    if (!from) return 0;
+    const [m, c, s] = [this.mirror, Math.cos(way), Math.sin(way)];
+    const local = (px, py) => [c * (px - x) + s * (py - y), (c * (py - y) - s * (px - x)) * m, 0];
+    let feet = from.feet.map((p) => [...local(p[0], p[1]).slice(0, 2), p[2]]);
+    let toes = from.toes.map((t) => (t - way) * m);
+    if (from.m !== m) (feet = feet.reverse()), (toes = toes.reverse());
+    const { X, Y } = this.place;
+    const route = new Walk({ x: from.x, y: from.y, way: from.way, feet, toes }, this.st.up, { X, Y, local, angle: way, m, about: true });
+    if (route.time) this.route = route;
+    return route.time;
+  }
+
+  /**
    * How the cue lies for a body to hold it: over cushion, timber and balls with
    * its whole length, and with room for the fingers wherever the back hand goes
    * during the stroke. A real cue is hardly ever level either.
@@ -1048,6 +1098,22 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
   }
 
   /** A fist round a stick. `ax` points along it to the tip, `n` to the elbow. */
+  /**
+   * An open hand: where its wrist is, which way the fingers point, and which
+   * way the palm faces.
+   * @param {number} side  1 the left hand, -1 the right
+   */
+  _palm(side, wrist, fingers, palm) {
+    const x = unit(fingers);
+    const d = palm[0] * x[0] + palm[1] * x[1] + palm[2] * x[2];
+    const z = unit(add(palm, x, -d)).map((v) => -v);
+    const y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
+    const own = side > 0 ? FLAT : FLAT.map((v, i) => (i > 3 && i < 8 ? -v : v));
+    const root = join([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0], own);
+    const w = through(root, WRIST).toArray();
+    [3, 7, 11].forEach((i, k) => (root[i] += wrist[k] - w[k]));
+    return root;
+  }
   _fist(at, ax, n, cock, right) {
     const e = unit(ax);
     n = unit(add(n, e, -(n[0] * e[0] + n[1] * e[1] + n[2] * e[2])));
@@ -1084,7 +1150,8 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     const arc = Math.sin(Math.PI * clamp(k / 0.96, 0, 1));
     const [yawR, outR] = st.arcR ?? [0, 0];
     const dir = unit(yawed(unit(lerp(dirUp, dirDown, level)), yawR * arc));
-    const holdUp = mix(mix(0.33, 0.47, chalk), 0.72, going);
+    const sit = smooth(up.sit ?? 0);
+    const holdUp = mix(mix(mix(0.33, 0.47, chalk), 0.72, going), 0.66, sit);
     // The butt stands beside the right foot, never on it.
     const foot = up.feet[1];
     // Nor under the table, if they stand close to it.
@@ -1135,6 +1202,7 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     const right = this._fist(grip, dir, lerp(nUp, nDown, e), mix(-0.1, cock, e), true);
     /* the other: on the table, or by the player's side */
     const hang = beside(0.03 + 0.17 * swing * going, 0.25 - 0.02 * going, -0.06 + 0.035 * Math.abs(swing) * going);
+    if (sit) hang.splice(0, 3, ...lerp(hang, beside(0.21, 0.155, 0.135), sit));
     let left;
     if (st.kind === "rest") {
       // The rest comes up with the hand that holds it.
@@ -1158,6 +1226,12 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
       this.rest = { at, to, s: far };
       left.bend = GRIP.bend;
     } else left = this._bridge(st, e, hang);
+    if (sit) {
+      // Palm down on the thigh.
+      const lap = this._palm(1, hang, turned([1, -0.32, -0.12]), turned([0.05, 0.1, -1]));
+      left = { root: between12(left.root, lap, sit), bend: left.bend };
+      left.wrist = through(left.root, WRIST).toArray();
+    }
     if (chalk > 0) {
       // The other hand comes up to the tip and turns the chalk on it.
       const twist = 0.4 * Math.sin((this.clock ?? 0) * 8.5) * ramp01((chalk - 0.75) * 4);
@@ -1179,8 +1253,8 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
       penL: this._beside(st, left.wrist),
       // The striking arm hangs outside the cue on the way down.
       penR: this._outside(st, hold, 1 - e),
-      poleL: lerp(turned(lerp([-0.95, 0.3, -0.1], [-0.2, 0.7, -0.8], chalk)), [0.05, 0.75, -0.6], e),
-      poleR: lerp(turned([-0.55, mix(-0.22, -0.4, chalk), -0.8]), st.pole ?? [-0.35, -0.25, 1], e),
+      poleL: lerp(turned(lerp(lerp([-0.95, 0.3, -0.1], [-0.2, 0.7, -0.8], chalk), [-0.6, 0.75, -0.25], sit)), [0.05, 0.75, -0.6], e),
+      poleR: lerp(turned(lerp([-0.55, mix(-0.22, -0.4, chalk), -0.8], [-0.35, -0.55, -0.75], sit)), st.pole ?? [-0.35, -0.25, 1], e),
     };
   }
 
@@ -1334,7 +1408,7 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     const was = this.group.visible;
     this.group.visible = on;
     if (!on) {
-      if (was) for (let i = 1; i < 8; i++) setRod(i, null);
+      this._uncast();
       return was;
     }
     const { st } = this;
@@ -1345,7 +1419,8 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     // Nobody stands like a post: while on their feet they breathe and shift.
     let busy = this.dirty || !was || walking || w.down < 0.95 || chalk > 0;
     this.dirty = false;
-    if (this.k !== w.down || this.pull !== w.pull || this.show.value !== w.show) busy = true;
+    if (this.k !== w.down || this.pull !== w.pull || this.show.value !== w.show || (w.sit ?? 0) !== this.sat) busy = true;
+    this.sat = w.sit ?? 0;
     /* the head turns after the ball, not at once */
     const face = walking ? base.way : base.way * 0.8;
     const m = this.mirror;
@@ -1378,17 +1453,20 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
       back: [base.back[0] + now[0] * 0.25, base.back[1] + 0.008 * Math.sin(t * 1.6) * still, base.back[2] - 0.012 * Math.sin(t * 0.7) * still],
       look: [face + now[0], 1.45 - now[1], 0],
     };
-    const pose = blend(up, st.down, e);
+    const sit = w.sit ?? 0;
+    up.sit = sit;
+    const pose = sit ? seated(up, sit, w.rising) : blend(up, st.down, e);
+    if (sit) up.hips = pose.hips;
     this.low.value = e;
     this.gaze.value = mix(-0.02, 0.07, e);
     this.seen = bones(pose, this._reach(st, w.pull, w.down, up, chalk, pose), this.bones);
-    for (let i = 0; i < COUNT * 3; i++) this.uBone.value[i].fromArray(this.bones, i * 4);
+    this._bones();
     // Where they are, in the world, for whoever plans the next walk.
     const { X, Y } = this.place;
-    this.now = { x: here[0], y: here[1], way: this.way + base.way * m, m, feet: pose.feet.map((p) => [X(p[0], p[1]), Y(p[0], p[1]), p[2]]), toes: pose.toes.map((a) => this.way + a * m) };
+    if (!sit) this.now = { x: here[0], y: here[1], way: this.way + base.way * m, m, feet: pose.feet.map((p) => [X(p[0], p[1]), Y(p[0], p[1]), p[2]]), toes: pose.toes.map((a) => this.way + a * m) };
 
     const { left, right, loose, cock } = this.hold;
-    for (let j = 0; j < ANGLES; j++) this.curl[j] = st.kind === "rest" ? left.bend[j] : mix(left.bend[j], HANG[j], loose * (1 - this.busyHand));
+    for (let j = 0; j < ANGLES; j++) this.curl[j] = st.kind === "rest" ? left.bend[j] : mix(left.bend[j], mix(HANG[j], EASY[j], sit), loose * (1 - this.busyHand));
     this.bridge.pose(this.curl, join(this.world, left.root));
     const open = clamp(Math.abs(cock) * 0.7, 0, 0.4) * (1 - loose);
     for (let j = 0; j < ANGLES; j++) this.curl[j] = GRIP.bend[j] * (j < 5 ? 1 : 1 - open * (j < 9 ? 0.35 : 1));
@@ -1432,6 +1510,9 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
   _shadows(pose, left, right) {
     const { seen } = this;
     const p = (v) => this.out(v);
+    this._feet(pose);
+    if (this.aside) return this._uncast(); // only whoever plays shades the cloth
+    this.casts = true;
     const [wl, el, sl] = [left.wrist, seen.elbowL, seen.shoulderL].map(p);
     const [wr, er, sr] = [right.wrist, seen.elbowR, seen.shoulderR].map(p);
     const palm = p([left.root[3], left.root[7], left.root[11]]);
@@ -1446,7 +1527,27 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
       const { at, to, s } = this.rest;
       setRod(7, p(add(at, to, s)), 0.009, p(add(at, to, s - this.st.length)), 0.0135);
     } else setRod(7, er, 0.05, sr, 0.065);
-    const at = [pose.feet[0], pose.feet[1], lerp(pose.hips, seen.chest, 0.4)];
+  }
+  _bones() {
+    for (let i = 0; i < COUNT * 3; i++) this.uBone.value[i].fromArray(this.bones, i * 4);
+  }
+  /** Two hands that hold nothing. @param {object} left { root, bend } */
+  _hands(left, right) {
+    this.bridge.pose(left.bend, join(this.world, left.root));
+    this.grip.pose(right.bend, join(this.world, right.root));
+    for (const h of this.hands) {
+      h.mesh.visible = this.show.value > 0.5;
+      h.floor.value = -2;
+    }
+  }
+  _uncast() {
+    if (this.casts) for (let i = 1; i < 8; i++) setRod(i, null);
+    this.casts = false;
+  }
+  /** The patches on the carpet. */
+  _feet(pose) {
+    const p = (v) => this.out(v);
+    const at = [pose.feet[0], pose.feet[1], lerp(pose.hips, this.seen.chest, 0.4)];
     at.forEach((q, i) => {
       const w = p(q);
       if (i < 2) {

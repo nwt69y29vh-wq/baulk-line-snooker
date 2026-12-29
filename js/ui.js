@@ -518,6 +518,10 @@ export class UI {
     clearTimeout(this._callT);
     this._callT = setTimeout(() => el.classList.remove("show"), 2300);
   }
+  /** Take a reminder away: it has done its work. */
+  hush() {
+    $("note").classList.remove("show");
+  }
   note(text, once) {
     if (once) {
       const n = (this.settings.hints[once] = (this.settings.hints[once] ?? 0) + 1);
