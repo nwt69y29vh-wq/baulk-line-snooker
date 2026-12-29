@@ -709,6 +709,15 @@ export class UI {
     $("x-resume").onclick = () => this.pause(false);
     $("x-settings").onclick = () => this.showSettings();
     $("x-help").onclick = () => ($("help").hidden = false);
+    $("x-replay").onclick = () => this.replay(true);
+    $("r-back").onclick = () => this.replay(false);
+    $("r-again").onclick = () => this.game.replay?.begin();
+    $("r-slow").onclick = () => {
+      const { replay } = this.game;
+      if (!replay) return;
+      replay.slow = !replay.slow;
+      $("r-slow").setAttribute("aria-pressed", String(replay.slow));
+    };
     $("help-done").onclick = () => ($("help").hidden = true);
     $("x-rerack").onclick = () => {
       this.pause(false);
@@ -756,6 +765,7 @@ export class UI {
     this.fine = 0;
   }
   toMenu() {
+    if (this.game.replay) this.replay(false);
     this.closePanels();
     this.closeSheet();
     this.closeOver();
@@ -764,11 +774,26 @@ export class UI {
     this.paintMenu();
     this.refresh();
   }
+  /** The last shot again, over the paused match. */
+  replay(on) {
+    const { game } = this;
+    if (on) {
+      if (!game.canReplay) return;
+      $("pause").hidden = true;
+      $("r-slow").setAttribute("aria-pressed", "false");
+      game.watch((s) => $("replay").classList.toggle("done", s === "done"));
+    } else game.unwatch();
+    $("replay").hidden = !game.replay;
+    document.body.classList.toggle("replaying", !!game.replay);
+    this.refresh();
+  }
   pause(on) {
+    if (this.game.replay) return this.replay(false);
     if (on && (this.game.state === "menu" || this.game.state === "over")) return;
     this.game.paused = on;
     $("pause").hidden = !on;
     $("x-concede").hidden = !this.game.frame;
+    $("x-replay").hidden = !this.game.canReplay;
     $("x-rerack").hidden = !this.game.frame || !["aim", "decide"].includes(this.game.state);
     $("x-quit").textContent = this.game.net ? "Leave for now" : this.game.frame ? "Save and leave" : "Main menu";
     if (on) this.facts($("pause-facts"));

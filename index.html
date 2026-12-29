@@ -188,6 +188,7 @@
     <div class="side-menu">
       <h2>Paused</h2>
       <button class="go" id="x-resume">Back to the table</button>
+      <button id="x-replay">Instant replay</button>
       <button id="x-settings">Settings</button>
       <button id="x-help">How to play</button>
       <button id="x-full" hidden>Full screen</button>
@@ -197,6 +198,12 @@
     </div>
     <section class="facts" id="pause-facts" aria-label="Frame so far"></section>
   </div>
+</div>
+
+<!-- the last shot again -->
+<div id="replay" role="group" aria-label="Replay" hidden>
+  <b><i></i>Replay</b>
+  <div class="acts"><button id="r-slow" aria-pressed="false">Slow motion</button><button id="r-again">Again</button><button class="go" id="r-back">Back to the game</button></div>
 </div>
 
 <div id="settings" class="veil sheet" role="dialog" aria-label="Settings" hidden>

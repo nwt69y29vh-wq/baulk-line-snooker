@@ -27,6 +27,7 @@ import { FEATHER, feather, planStroke, waiting } from "./stroke.js";
 import { Predictor } from "./predict.js";
 import { saveMatch, loadMatch } from "./settings.js";
 import { Wear } from "./wear.js";
+import { Replay } from "./replay.js";
 import { CAST, dress, dressed, other } from "./cast.js";
 import { layout } from "./net/online.js";
 
@@ -115,6 +116,8 @@ export class Game {
     this.frame = null;
     this.practice = null;
     this.net = null; // the other phone, in an online match
+    this.last = null; // the shot before, for the replay
+    this.replay = null; // while it is being shown
     this.fast = false;
     this.paused = false;
     this.applySettings();
@@ -252,6 +255,7 @@ export class Game {
   }
 
   startPractice(layout = "full") {
+    this.last = null;
     this.match = null;
     this.frame = null;
     this.practice = { layout, run: 0, best: 0, undo: [], editing: false, inHand: true };
@@ -306,6 +310,8 @@ export class Game {
       this.net = null;
     } else if (this.match && this.state !== "over") this.save();
     this.state = "menu";
+    this.replay?.end();
+    this.replay = this.last = null;
     this.plan = null;
     this.match = this.frame = this.practice = null;
     this.applySettings();
@@ -617,6 +623,7 @@ export class Game {
     this.view.guides.setHand(null);
     this.ui.hush();
     this.state = "strike";
+    this.last = { who: frame?.player ?? 0, balls: layout(sim.balls), angle: aim.angle, power: aim.power, speed, cue: { ...this.cue } };
     this.story = null;
     this.cheer = 0;
     this.director.start(sim, { angle: aim.angle, power: aim.power, ...this.cue }, "all");
@@ -1469,7 +1476,38 @@ export class Game {
     if (busy || this.view.dirty) this._drawCue(!this.practice?.editing);
   }
 
+  /* ---------------------------------------------------------- replay */
+
+  /** Is there a shot to look at again, and is this a moment for it? */
+  get canReplay() {
+    return !!this.last && !!this.frame && ["aim", "think", "decide"].includes(this.state);
+  }
+  /** @param {function} state  told "playing" and "done" */
+  watch(state) {
+    if (!this.canReplay || this.replay) return;
+    this.paused = true;
+    this.replay = new Replay(this, this.last, { state });
+  }
+  /** And back to the table. */
+  unwatch() {
+    if (!this.replay) return;
+    this.replay.end();
+    this.replay = null;
+    this.paused = false;
+    this.aimDirty = true;
+    this.view.dirty = true;
+    this.updateHand();
+    if (this.state === "think") {
+      // They were thinking, or on their way: they set off again.
+      const c = this.swing ? this.choice : this.ready_;
+      this.person = this.swing = null;
+      this._wait();
+      this.ready_ = c;
+    } else if (this.human) this.view.turn(this.frame.player);
+  }
+
   tick(dt) {
+    if (this.replay) return this.replay.tick(dt);
     if (this.net && this.match && !this.paused) {
       this.net.feed();
       if (this.due) (this.due = false), this._onward();

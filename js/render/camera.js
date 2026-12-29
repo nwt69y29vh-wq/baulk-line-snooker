@@ -28,7 +28,7 @@ const MAIN = { fov: 15.5, el: 0.39, sky: 0.14, side: 0.04, upright: { fov: 30, e
 
 /** How far each camera opens up: television sees the hall brighter than the
  *  player does. */
-const EXPOSURE = { cue: 1.1, top: 1.22, free: 1.12, tv: 1.2, main: 1.38, menu: 1.04, over: 1.12 };
+const EXPOSURE = { spot: 1.24, cue: 1.1, top: 1.22, free: 1.12, tv: 1.2, main: 1.38, menu: 1.04, over: 1.12 };
 
 /** Where the player's head is to begin with: how far they look down. */
 const EYES = { low: 0.12, normal: 0.25, high: 0.52 };
@@ -89,6 +89,7 @@ export class CameraRig {
 
   /** Base field of view; portrait is wider so the table still fits. */
   get baseFov() {
+    if (this.mode === "spot") return this.lens;
     if (this.mode === "main") return this.portrait ? MAIN.upright.fov : MAIN.fov;
     if (this.portrait) return this.mode === "tv" && this.close ? 46 : 58;
     return this.mode === "tv" ? (this.close ? 29 : 33) : this.mode === "cue" ? 42 : 38;
@@ -165,7 +166,7 @@ export class CameraRig {
     if (mode !== this.mode) {
       // Ease into a different kind of shot, but never make the player wait.
       this.settle = mode === "menu" ? 0 : 1;
-      const above = (m) => m === "main" || (m === "top" && this.view !== "top");
+      const above = (m) => m === "main" || m === "spot" || (m === "top" && this.view !== "top");
       if (above(mode) || above(this.mode)) this.cut();
       if (mode === "cue") {
         this.stance = !this.stands || matchMedia("(prefers-reduced-motion:reduce)").matches ? 0 : 1;
@@ -201,6 +202,14 @@ export class CameraRig {
     }
     if (mode === "tv") return this._tv(s);
     if (mode === "main") return this._main();
+    if (mode === "spot") {
+      // One place, one direction: a camera somebody has set up.
+      this.lens = s.lens;
+      tPos.set(...s.eye);
+      this._keepIn(tPos, 0.3);
+      tLook.set(...s.at);
+      return;
+    }
 
     // Moved the cue ball? Then walk round to it rather than jump.
     if (this.still) return;
