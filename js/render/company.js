@@ -4,6 +4,7 @@
  * out of the line of the shot, follows the balls and answers what happens with
  * small gestures.
  */
+import { POOL } from "../which.js";
 import * as THREE from "../../vendor/three.min.js";
 import { TABLE } from "../config.js";
 import { EASY, HANG } from "./arms.js";
@@ -90,9 +91,11 @@ class Arm {
 }
 
 /** Places to stand, and the way each faces. */
-const POSTS = [
-  [0.2, 1], [-0.75, 1], [0.95, 1], [0.35, -1], [-0.45, -1], [1.05, -1],
-].map(([x, k]) => ({ x: x * (HL / 1.7845), y: k * (HW + 1.22), way: -k * (Math.PI / 2) + k * 0.12 * Math.sign(x) }));
+const POSTS = (POOL ? [
+  [-0.45, 1.85], [-1.95, 1.3], [0.2, 1.85], [-0.45, -1.85], [-1.95, -1.3], [0.2, -1.85],
+] : [
+  [-0.3, 2.109], [-0.95, 2.109], [0.5, 2.109], [-0.3, -2.109], [-0.95, -2.109], [0.5, -2.109],
+]).map(([x, y]) => ({ x, y, way: Math.abs(y) < HW + 1 ? Math.atan2(-y * 0.55, -x) : -Math.sign(y) * (Math.PI / 2) + Math.sign(y) * 0.12 * Math.sign(x) }));
 
 export class Referee extends Player {
   constructor() {
@@ -199,7 +202,7 @@ export class Referee extends Player {
     for (const a of [this.arms.L, this.arms.R]) busy = a.step(dt) || busy;
     if (this.arms.L.name === "clap" || this.arms.L.k < 1) busy = true;
     const walking = this.walking;
-    const base = walking ? this.route.pose(this.gone) : this.st.up;
+    const base = walking ? this.route.pose(Math.max(0, this.gone)) : this.st.up;
     /* eyes on the ball */
     const at = this.gazeAt ?? w.watch;
     const here = [this.place.X(...base.hips), this.place.Y(...base.hips)];
@@ -442,6 +445,8 @@ export class Company {
       const [dx, dy] = [p.x - body[0], p.y - body[1]];
       const off = Math.abs(turned(Math.atan2(dy, dx) - s.angle));
       cost += 4 * Math.max(0, 0.32 - off);
+      // Nor between the cameras and whoever is sitting down.
+      if (Math.sign(p.y) === Math.sign(SEATS[1 - this.active].y)) cost += 1.5;
       // Nor in the way of the cue as it goes back.
       const back = Math.abs(turned(Math.atan2(p.y - s.y, p.x - s.x) - s.angle - Math.PI));
       if (Math.hypot(p.x - s.x, p.y - s.y) < 2.4) cost += 5 * Math.max(0, 0.45 - back);
@@ -449,25 +454,28 @@ export class Company {
     });
     if (at) return r.stand(best[1]);
     if (best[1] === r.at) return;
-    // Not into the path of a player who is on the move.
+    // Not into the path of a player who is on the move: if there is one, wait
+    // until they are by; if that takes too long, stay for now.
     const [from, was, route, gone] = [r.now, r.at, r.route, r.gone];
     r.move(best[1]);
     if (!r.route) return;
-    for (const i of [0, 1]) {
-      const p = this.players[i];
-      if (!p?.route || this.at[i] === "seat" || this.at[i] === "hidden") continue;
-      const t0 = this.at[i] === "leave" ? this.t[i] : 0;
-      for (let t = 0; t < r.route.time + 0.5; t += 0.2) {
-        const a = r.route.pose(Math.min(t, r.route.time)).hips;
-        const b = p.route.pose(Math.min(t0 + t, p.route.time)).hips;
-        if (Math.hypot(r.place.X(...a) - p.place.X(...b), r.place.Y(...a) - p.place.Y(...b)) < 0.7) {
-          // Then stay, and go another time.
-          r.stand(was);
-          if (route && gone < route.time) (r.now = from), r.go(POSTS[was].x, POSTS[was].y, POSTS[was].way), (r.gone = 0);
-          return;
+    const meets = (delay) =>
+      [0, 1].some((i) => {
+        const p = this.players[i];
+        if (!p?.route || this.at[i] === "seat" || this.at[i] === "hidden") return false;
+        const t0 = this.at[i] === "leave" ? this.t[i] : 0;
+        for (let t = 0; t < delay + r.route.time + 0.5; t += 0.2) {
+          if (this.at[i] === "leave" && t0 + t > p.route.time + 0.6) break; // in the chair by then
+          const a = r.route.pose(Math.min(Math.max(0, t - delay), r.route.time)).hips;
+          const b = p.route.pose(Math.min(t0 + t, p.route.time)).hips;
+          if (Math.hypot(r.place.X(...a) - p.place.X(...b), r.place.Y(...a) - p.place.Y(...b)) < 0.7) return true;
         }
-      }
-    }
+        return false;
+      });
+    const delay = [0, 0.8, 1.6, 2.4, 3.2, 4, 5].find((d) => !meets(d));
+    if (delay !== undefined) return void (r.gone = -delay);
+    r.stand(was);
+    if (route && gone < route.time) (r.now = from), r.go(POSTS[was].x, POSTS[was].y, POSTS[was].way), (r.gone = 0);
   }
 }
 const X = new THREE.Vector3(1, 0, 0);

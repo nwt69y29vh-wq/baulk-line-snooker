@@ -28,7 +28,7 @@ const smooth = (k) => k * k * (3 - 2 * k);
 const MAIN = { fov: 15.5, el: 0.39, sky: 0.14, side: 0.04, upright: { fov: 30, el: 0.78, sky: 0.2, side: 0.03 } };
 // The pool table is a good deal smaller. From a little further back the people
 // round it are in the picture too, and the balls still come out larger.
-if (POOL) Object.assign(MAIN, { fov: 18, el: 0.36, sky: 0.255 });
+if (POOL) Object.assign(MAIN, { fov: 22, el: 0.305, sky: 0.375 });
 
 /** How far each camera opens up: television sees the hall brighter than the
  *  player does. */
