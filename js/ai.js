@@ -15,6 +15,7 @@
  * plan() is a generator. It yields between simulations so the caller can
  * spread the thinking over several frames without dropping any.
  */
+import { POOL } from "./which.js";
 import { BALL, TABLE, COLOURS, BLACK, isRed, valueOf, powerToSpeed, speedToPower, strokeSpeed } from "./config.js";
 import { Sim, POTTED, BED, FALLING } from "./physics/engine.js";
 import { POCKETS, clampToD } from "./physics/geometry.js";
@@ -42,14 +43,14 @@ const PACE = {
   hard: speedToPower(2.7), // beyond this the pocket jaws start to matter
 };
 
-const gauss = (rng) => Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng());
+export const gauss = (rng) => Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng());
 
 /** Points to expect from a chance `q` (0..1: the best pot there is) with that
  *  many reds up. Long breaks come from good chances only. */
 const harvest = (q, reds) => (5 + 2.5 * reds) * q * q * Math.sqrt(q);
 
 /** P(|error| < tol) for a normal error of standard deviation sigma. */
-function within(tol, sigma) {
+export function within(tol, sigma) {
   if (tol <= 0) return 0;
   const x = tol / (sigma * Math.SQRT2);
   // Abramowitz and Stegun 7.1.26
@@ -69,6 +70,7 @@ function pocketTolerance(p, ux, uy) {
   const c = ux * p.ox + uy * p.oy;
   if (c <= 0.3) return 0;
   const a = Math.acos(Math.min(1, c));
+  if (POOL) return p.type === "middle" ? Math.max(0, 0.039 * Math.cos(a * 1.42)) : Math.max(0, 0.034 - 0.026 * a);
   if (p.type === "middle") return Math.max(0, 0.036 * Math.cos(a * 1.28));
   return Math.max(0, 0.031 - 0.02 * a);
 }
