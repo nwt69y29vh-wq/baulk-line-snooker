@@ -5,23 +5,46 @@
  * World axes: +x runs from the baulk end to the top (black) end,
  *             +y runs to the LEFT when you stand in baulk looking up the table,
  *             +z is up. The cloth is the plane z = 0.
+ *
+ * There are two sets of numbers, for the two games: see which.js.
  */
+import { POOL } from "./which.js";
 
 export const G = 9.81;
 
 /* ------------------------------------------------------------------ balls */
 
-export const BALL = {
-  R: 0.02625, // 52.5 mm diameter
-  M: 0.142, // about 142 g, phenolic resin
-};
+export const BALL = POOL
+  ? {
+      R: 0.028575, // 2 1/4 in diameter
+      M: 0.163, // 5 3/4 oz, phenolic resin
+    }
+  : {
+      R: 0.02625, // 52.5 mm diameter
+      M: 0.142, // about 142 g, phenolic resin
+    };
 
 /* ------------------------------------------------------------------ table */
 
-const HL = 3.569 / 2; // 11 ft 8 1/2 in between cushion faces
-const HW = 1.778 / 2; // 5 ft 10 in between cushion faces
+const HL = POOL
+  ? 2.54 / 2 // 100 in: a 9-foot table
+  : 3.569 / 2; // 11 ft 8 1/2 in between cushion faces
+const HW = POOL
+  ? 1.27 / 2 // 50 in
+  : 1.778 / 2; // 5 ft 10 in between cushion faces
 
-export const TABLE = {
+const POOL_TABLE = {
+  HL,
+  HW,
+  baulkX: -HL / 2, // the head string, a quarter of the way along
+  dRadius: 0,
+  noseH: 1.27 * BALL.R, // height of the cushion nose: 63.5% of a ball
+  cushionDepth: 0.05,
+  railTop: 0.041,
+  railWidth: 0.095,
+  height: 0.76, // 30 in
+};
+const SNOOKER_TABLE = {
   HL,
   HW,
   baulkX: -HL + 0.737, // baulk line, 29 in from the bottom cushion
@@ -32,9 +55,11 @@ export const TABLE = {
   railWidth: 0.1, // visible timber beyond the cushion
   height: 0.86, // cloth above floor
 };
+export const TABLE = POOL ? POOL_TABLE : SNOOKER_TABLE;
 
-/** Colour spots. */
-export const SPOTS = {
+/** Spots for the colours; or the foot spot, where the rack goes, and the head
+ *  spot. */
+export const SPOTS = POOL ? { foot: { x: HL / 2, y: 0 }, head: { x: -HL / 2, y: 0 } } : {
   yellow: { x: TABLE.baulkX, y: -TABLE.dRadius },
   green: { x: TABLE.baulkX, y: TABLE.dRadius },
   brown: { x: TABLE.baulkX, y: 0 },
@@ -54,7 +79,19 @@ export const SPOTS = {
  * Corner opening at its narrowest = sqrt(2) * (a - 0.4142 rho), about 86 mm.
  * Middle opening at its narrowest = 2 * (a - rho), about 94 mm.
  */
-export const POCKET = {
+/**
+ * Pool cushions are cut straight. The nose ends in a point, and the facing
+ * runs back from it at an angle.
+ *   mouth  distance between the two points, 4 9/16 in and 5 1/16 in
+ *   cut    how far the facing turns away from the line of the cushion: the
+ *          official cut angles are 142 degrees at a corner, 104 at a side
+ *   rho    the rubber is not a knife: radius of the point
+ */
+const POOL_POCKET = {
+  corner: { a: 0.1159 / Math.SQRT2, cut: ((180 - 142) * Math.PI) / 180, rho: 0.004, out: 0.041, hole: 0.0595 },
+  middle: { a: 0.1286 / 2, cut: ((180 - 104) * Math.PI) / 180, rho: 0.004, out: 0.062, hole: 0.0565 },
+};
+export const POCKET = POOL ? POOL_POCKET : {
   corner: { a: 0.0919, rho: 0.075, out: 0.045, hole: 0.05 },
   middle: { a: 0.097, rho: 0.05, out: 0.052, hole: 0.05 },
 };
@@ -91,12 +128,27 @@ export const PHYS = {
 
   eLeather: 0.15, // back of the pocket
 };
+if (POOL)
+  Object.assign(PHYS, {
+    // Worsted cloth without a nap: as slippery, and it stops a ball less.
+    muSlide: 0.2,
+    muRoll: 0.0098,
+    spinDecel: 10.5,
+    drag: 0.0044,
+    eBall: 0.95,
+  });
 
-export const TABLE_SPEEDS = {
-  club: { label: "Club", muRoll: 0.0145 },
-  match: { label: "Match", muRoll: 0.0115 },
-  tour: { label: "Tour", muRoll: 0.0092 },
-};
+export const TABLE_SPEEDS = POOL
+  ? {
+      club: { label: "Club", muRoll: 0.0125 },
+      match: { label: "Match", muRoll: 0.0098 },
+      tour: { label: "Tour", muRoll: 0.0078 },
+    }
+  : {
+      club: { label: "Club", muRoll: 0.0145 },
+      match: { label: "Match", muRoll: 0.0115 },
+      tour: { label: "Tour", muRoll: 0.0092 },
+    };
 
 export const CUE = {
   M: 0.52, // about 18.5 oz
@@ -113,6 +165,15 @@ export const CUE = {
   length: 1.45,
   tipR: 0.0048,
 };
+if (POOL)
+  Object.assign(CUE, {
+    M: 0.54, // 19 oz
+    endMassRatio: 32, // a thicker shaft pushes the ball off line a little more
+    maxSpeed: 6.6, // enough for a break: the cue ball leaves at about 9 m/s
+    curve: 1.85, // and as fine as ever for soft shots
+    length: 1.47,
+    tipR: 0.0064,
+  });
 
 export const powerToSpeed = (p) =>
   CUE.minSpeed + (CUE.maxSpeed - CUE.minSpeed) * Math.pow(Math.min(1, Math.max(0, p)), CUE.curve);
@@ -139,8 +200,12 @@ export const BROWN = 18;
 export const BLUE = 19;
 export const PINK = 20;
 export const BLACK = 21;
-export const BALL_COUNT = 22;
-export const COLOURS = [YELLOW, GREEN, BROWN, BLUE, PINK, BLACK];
+export const BALL_COUNT = POOL ? 16 : 22;
+export const COLOURS = POOL ? [] : [YELLOW, GREEN, BROWN, BLUE, PINK, BLACK];
+/** In 8-ball the ids are the numbers on the balls. */
+export const EIGHT = 8;
+export const isSolid = (id) => id >= 1 && id <= 7;
+export const isStripe = (id) => id >= 9 && id <= 15;
 
 export const isRed = (id) => id >= 1 && id <= 15;
 export const isColour = (id) => id >= YELLOW;
@@ -148,7 +213,7 @@ export const valueOf = (id) => (id === 0 ? 0 : isRed(id) ? 1 : id - 14);
 
 const NAMES = ["Yellow", "Green", "Brown", "Blue", "Pink", "Black"];
 const SPOT_KEYS = ["yellow", "green", "brown", "blue", "pink", "black"];
-export const nameOf = (id) => (id === 0 ? "Cue ball" : isRed(id) ? "Red" : NAMES[id - 16]);
+export const nameOf = (id) => (POOL ? (id ? `The ${id}` : "Cue ball") : id === 0 ? "Cue ball" : isRed(id) ? "Red" : NAMES[id - 16]);
 export const spotOf = (id) => SPOTS[SPOT_KEYS[id - 16]];
 
 /** Linear-ish display colours (sRGB hex) used by both the UI and renderer. */
@@ -162,4 +227,6 @@ export const HEX = {
   20: "#ef7f9f",
   21: "#0d0d10",
 };
-export const hexOf = (id) => (id === 0 ? HEX.cue : isRed(id) ? HEX.red : HEX[id]);
+/** 1 to 7, and again with a stripe from 9 to 15. */
+const POOL_HEX = ["#0c0c0f", "#f2b705", "#1546a8", "#c4161c", "#4b2482", "#e8590c", "#0a6b3c", "#7a1420"];
+export const hexOf = (id) => (POOL && id ? POOL_HEX[id % 8] : id === 0 ? HEX.cue : isRed(id) ? HEX.red : HEX[id]);

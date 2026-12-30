@@ -4,7 +4,9 @@
  */
 import * as THREE from "../../vendor/three.min.js";
 import { BALL, TABLE, CUE } from "../config.js";
-import { buildTable } from "./table.js";
+import { POOL } from "../which.js";
+import { buildTable as snookerTable } from "./table.js";
+import { buildTable as poolTable } from "./table8.js";
 import { BallRenderer } from "./balls.js";
 import { Guides, setGuidePixel } from "./guides.js";
 import { CameraRig } from "./camera.js";
@@ -76,7 +78,7 @@ export class View {
     this.scene.add(this.crowd.mesh);
     this._lights();
     this.marks = new Marks();
-    this.scene.add(buildTable(this.marks));
+    this.scene.add((POOL ? poolTable : snookerTable)(this.marks));
     this.balls = new BallRenderer();
     this.scene.add(this.balls.group);
     this.guides = new Guides();
@@ -116,7 +118,7 @@ export class View {
     const s = new THREE.Scene();
     s.background = new THREE.Color(0x030304);
     s.add(this.arena.shell);
-    const bed = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 1.8), new THREE.MeshBasicMaterial({ color: CLOTH_GLOW }));
+    const bed = new THREE.Mesh(new THREE.PlaneGeometry(2 * TABLE.HL, 2 * TABLE.HW), new THREE.MeshBasicMaterial({ color: CLOTH_GLOW }));
     bed.position.z = -0.35;
     s.add(bed);
     const gen = new THREE.PMREMGenerator(this.renderer);

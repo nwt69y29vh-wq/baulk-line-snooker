@@ -7,7 +7,8 @@
  * keeps it cheap on phones.
  */
 import * as THREE from "../../vendor/three.min.js";
-import { BALL, TABLE, BALL_COUNT, hexOf } from "../config.js";
+import { POOL } from "../which.js";
+import { BALL, TABLE, BALL_COUNT, hexOf, isStripe } from "../config.js";
 import { POTTED } from "../physics/engine.js";
 import { LIGHT_GLSL, lightUniforms } from "./lighting.js";
 import { mottleTexture } from "./textures.js";
@@ -15,11 +16,52 @@ import { mottleTexture } from "./textures.js";
 const { R } = BALL;
 const f = (n) => n.toFixed(5);
 
+/** The numbers for pool balls: sixteen squares, black on white. */
+function numberTexture() {
+  const S = 128;
+  const c = document.createElement("canvas");
+  c.width = c.height = 4 * S;
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff";
+  g.fillRect(0, 0, 4 * S, 4 * S);
+  g.fillStyle = "#000";
+  g.textAlign = "center";
+  g.textBaseline = "alphabetic";
+  for (let i = 1; i < 16; i++) {
+    const [x, y] = [((i % 4) + 0.5) * S, (Math.floor(i / 4) + 0.5) * S];
+    g.font = `700 ${i > 9 ? 80 : 92}px "Barlow Condensed", "Arial Narrow", sans-serif`;
+    g.fillText(i, x, y + 31);
+    if (i === 6 || i === 9) g.fillRect(x - 19, y + 38, 38, 7);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.anisotropy = 8;
+  return t;
+}
+
+/** What is printed on a pool ball: a band round the middle of the stripes, and
+ *  the number twice, in a white disc. */
+const PRINT = `
+          if (vId > 0) {
+            vec3 q = normalize(vLocal);
+            const vec3 IVORY = vec3(.78, .75, .67);
+            float w = fwidth(q.z) + 1e-4;
+            if (vId > 8) base = mix(IVORY, base, 1. - smoothstep(.53 - w, .53 + w, abs(q.z)));
+            float d = length(q.yz);
+            float e = fwidth(d) + 1e-4;
+            float disc = 1. - smoothstep(.375 - e, .375 + e, d);
+            // The right way round on both sides.
+            vec2 uv = vec2(q.x > 0. ? q.y : -q.y, q.z) / .62;
+            vec2 cell = vec2(mod(float(vId), 4.), floor(float(vId) / 4.));
+            float ink = 1. - texture2D(uNumbers, vec2((cell.x + .5 + clamp(uv.x, -.49, .49)) / 4., 1. - (cell.y + .5 - clamp(uv.y, -.49, .49)) / 4.)).r;
+            base = mix(base, mix(IVORY, vec3(.008), ink), disc);
+          }`;
+
 const LIB = `
 ${LIGHT_GLSL}
 const float R = ${f(R)};
 uniform vec4 uBall[${BALL_COUNT}];
 uniform vec3 uColour[${BALL_COUNT}];
+uniform vec3 uMean[${BALL_COUNT}];
 
 /* How much of the surroundings neighbouring balls hide. */
 float occlude(vec3 p, vec3 n, int self) {
@@ -62,7 +104,7 @@ vec3 trace(vec3 o, vec3 d, vec3 L, int self, float haze) {
     vec3 q = o + d * t;
     vec3 n = normalize(q - uBall[hit].xyz);
     vec3 r = reflect(d, n);
-    return uColour[hit] * light(n, L, 1.) + glint(q, r, .06) * .8;
+    return uMean[hit] * light(n, L, 1.) + glint(q, r, .06) * .8;
   }
   if (d.z < -.002) {
     vec2 p = o.xy + d.xy * (o.z / -d.z);
@@ -114,6 +156,9 @@ export class BallRenderer {
     this.uniforms = {
       uBall: { value: this.data },
       uColour: { value: colours },
+      // Seen small, in another ball: a stripe is half white.
+      uMean: { value: colours.map((c, i) => (POOL && isStripe(i) ? c.clone().lerp(new THREE.Color(0.78, 0.75, 0.67), 0.45) : c)) },
+      ...(POOL && { uNumbers: { value: numberTexture() } }),
       ...lightUniforms(),
       uSpots: { value: 0 },
       uWear: { value: mottleTexture() },
@@ -139,6 +184,7 @@ export class BallRenderer {
         ${LIB}
         uniform float uSpots;
         uniform sampler2D uWear;
+        ${POOL ? "uniform sampler2D uNumbers;" : ""}
         varying vec3 vPos;
         varying vec3 vNor;
         varying vec3 vLocal;
@@ -153,6 +199,7 @@ export class BallRenderer {
             float w = fwidth(m);
             base = mix(base, vec3(.62, .01, .02), smoothstep(.974 - w, .974 + w, m));
           }
+          ${POOL ? PRINT : ""}
           /* Polished, not perfect: hairlines and dust that turn with the
              ball, and a trace of chalk on the cue ball. */
           vec3 l = normalize(vLocal);

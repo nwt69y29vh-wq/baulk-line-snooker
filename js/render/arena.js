@@ -8,6 +8,7 @@
  * shapes themselves (see venue.js), so the whole hall costs a dozen or so
  * cheap draw calls and the graphics budget stays on the table.
  */
+import { POOL } from "../which.js";
 import * as THREE from "../../vendor/three.min.js";
 import { CANOPY, uUnder } from "./lighting.js";
 import { boardTexture, paintScreen, SCREEN, screenTexture, STRIP } from "./boards.js";
@@ -96,7 +97,7 @@ export class Arena {
 
   _floor() {
     const map = carpetTexture();
-    const mat = new THREE.MeshLambertMaterial({ color: 0x1b3378, map });
+    const mat = new THREE.MeshLambertMaterial({ color: POOL ? 0x24262d : 0x1b3378, map });
     map.repeat.set(40, 34);
     // Light falls off the table and dies away toward the stands. The boards
     // are reflected, softly, in the pile along their feet.
@@ -112,7 +113,7 @@ export class Arena {
         // How far in from the ring of boards, corners included.
         float e = min(min(${PIT.x.toFixed(2)} - a.x, ${PIT.y.toFixed(2)} - a.y), (${(PIT.x + PIT.y - PIT.cut).toFixed(3)} - a.x - a.y) * .7071);
         float pile = texture2D(map, vMapUv).r;
-        outgoingLight += vec3(.006, .026, .085) * pile * (exp(-max(e, 0.) * 5.) * .9 + exp(-max(e, 0.) * 1.5) * .28);
+        outgoingLight += ${POOL ? "vec3(.012, .028, .07)" : "vec3(.006, .026, .085)"} * pile * (exp(-max(e, 0.) * 5.) * .9 + exp(-max(e, 0.) * 1.5) * .28);
         outgoingLight *= smoothstep(-.02, .1, e);
         #include <opaque_fragment>`
       );

@@ -9,6 +9,7 @@
  *  - surface()     a material whose look is written as a few lines of GLSL
  *  - setGrade()    the colour grade: deep blacks, true mid-tones, soft whites
  */
+import { POOL } from "../which.js";
 import * as THREE from "../../vendor/three.min.js";
 
 /** Two rows of five diffuser panels, as used over televised tables. */
@@ -95,7 +96,7 @@ export function lightField() {
 }
 
 /** Green light thrown back up by the bed, before shading. */
-export const CLOTH_GLOW = new THREE.Color(0.026, 0.128, 0.034);
+export const CLOTH_GLOW = POOL ? new THREE.Color(0.011, 0.082, 0.2) : new THREE.Color(0.026, 0.128, 0.034);
 
 export const LIGHT_GLSL = `
 ${CANOPY_GLSL}

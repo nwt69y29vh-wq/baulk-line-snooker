@@ -6,6 +6,7 @@
  * Only for what is seen. The stroke itself, and where the balls go, comes from
  * js/physics and is not touched here.
  */
+import { POOL } from "../which.js";
 import { BALL, CUE, POCKET, TABLE } from "../config.js";
 import { POCKETS, cushionDistance } from "../physics/geometry.js";
 
@@ -21,7 +22,23 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 /** Top of the table at (x, y): 0 on the cloth, OFF beyond the timber. A hand
  *  does not go down a pocket: with `lid` the leather closes over the hole. */
-export function topAt(x, y, lid = false) {
+export const topAt = POOL ? poolTop : snookerTop;
+function poolTop(x, y, lid = false) {
+  const ax = Math.abs(x);
+  const ay = Math.abs(y);
+  if (ax > RIM.x || ay > RIM.y) return OFF;
+  const corner = ax > HL - 0.055 && ay > HW - 0.055;
+  const middle = ax < 0.085 && ay > HW + CD - 0.002;
+  if (corner || middle) {
+    for (const p of POCKETS) if (Math.hypot(x - p.x, y - p.y) < p.r - 0.001) return lid ? 0.0436 : 0;
+    if (middle || ax > HL + CD - 0.002 || ay > HW + CD - 0.002) return 0.0436;
+  }
+  if (ax > HL + CD || ay > HW + CD) return 0.0416;
+  const { d } = cushionDistance(x, y);
+  if (d >= 0) return 0;
+  return 0.0368 + 0.0046 * clamp(-d / 0.012, 0, 1);
+}
+function snookerTop(x, y, lid = false) {
   const ax = Math.abs(x);
   const ay = Math.abs(y);
   if (ax > RIM.x || ay > RIM.y) return OFF;
@@ -51,8 +68,10 @@ export function solidAt(x, y, balls, except = 0) {
 }
 
 /** Where the table's own legs stand, and how thick they are. */
-export const LEGS = [-(HL - 0.14), -0.56, 0.56, HL - 0.14].flatMap((x) => [[x, HW - 0.02], [x, -(HW - 0.02)]]);
-export const LEG_R = 0.078;
+export const LEGS = POOL
+  ? [-1, 1].flatMap((k) => [[k * (HL - 0.26), HW - 0.06], [k * (HL - 0.26), -(HW - 0.06)]])
+  : [-(HL - 0.14), -0.56, 0.56, HL - 0.14].flatMap((x) => [[x, HW - 0.02], [x, -(HW - 0.02)]]);
+export const LEG_R = POOL ? 0.118 : 0.078;
 
 /** Half the thickness of the cue, `s` behind the tip. */
 export const thick = (s) => CUE.tipR + 0.0095 * clamp(s / CUE.length, 0, 1);

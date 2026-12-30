@@ -1,13 +1,43 @@
 /**
  * rack.js: opening layout, colour spotting and simple table queries.
  */
-import { BALL, TABLE, SPOTS, COLOURS, BALL_COUNT, spotOf } from "../config.js";
+import { POOL } from "../which.js";
+import { BALL, TABLE, SPOTS, COLOURS, BALL_COUNT, EIGHT, spotOf } from "../config.js";
 
 const { R } = BALL;
 const TOUCH = 2 * R;
 
-/** Full opening rack. `rng` adds the sub-millimetre gaps every real rack has. */
-export function rackFrame(balls, rng = Math.random) {
+/**
+ * Full opening rack. `rng` adds the sub-millimetre gaps every real rack has,
+ * and in 8-ball it says where the balls go.
+ */
+export const rackFrame = POOL ? rackEight : rackSnooker;
+
+/** The 8 in the middle, a solid and a stripe in the back corners, the first
+ *  ball on the foot spot; the rest as they come. */
+export function rackEight(balls, rng = Math.random) {
+  const shuffled = (list) => {
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [list[i], list[j]] = [list[j], list[i]];
+    }
+    return list;
+  };
+  const solids = shuffled([1, 2, 3, 4, 5, 6, 7]);
+  const stripes = shuffled([9, 10, 11, 12, 13, 14, 15]);
+  const corners = shuffled([solids.pop(), stripes.pop()]);
+  const others = shuffled([...solids, ...stripes]);
+  const gap = 0.00006; // racked tight, but no rack is perfect
+  const pitch = TOUCH + gap;
+  for (let row = 0; row < 5; row++)
+    for (let i = 0; i <= row; i++) {
+      const id = row === 2 && i === 1 ? EIGHT : row === 4 && (i === 0 || i === 4) ? corners.pop() : others.pop();
+      balls[id].place(SPOTS.foot.x + row * pitch * Math.sqrt(3) * 0.5 + (rng() - 0.5) * gap * 0.8, (row / 2 - i) * pitch + (rng() - 0.5) * gap * 0.8);
+    }
+  balls[0].place(TABLE.baulkX - 0.02, 0);
+}
+
+function rackSnooker(balls, rng = Math.random) {
   for (const id of COLOURS) {
     const s = spotOf(id);
     balls[id].place(s.x, s.y);
@@ -75,6 +105,15 @@ export function respot(balls, ids) {
       }
     }
   }
+}
+
+/** Back on the foot spot; if that is taken, as near behind it as there is room
+ *  on the line down the middle, and if there is none, in front of it. */
+export function spotBall(balls, id) {
+  const { x } = SPOTS.foot;
+  for (const dir of [1, -1])
+    for (let d = 0; Math.abs(x + dir * d) <= TABLE.HL - R; d += 0.0005)
+      if (!occupied(balls, x + dir * d, 0, id)) return void balls[id].place(x + dir * d, 0);
 }
 
 /** Put the cue ball at the nearest free position to (x, y) inside the D. */

@@ -25,7 +25,7 @@ const f = (n) => n.toFixed(5);
  * fibres standing at the edge of vision catch the light, so that it goes soft
  * and pale toward the horizon, with no shine anywhere.
  */
-const CLOTH_PARS = `
+export const CLOTH_PARS = `
 uniform sampler2D uFibre, uNap;
 /* The fibres at a place on the cloth: slope, and height in blue. */
 vec3 fibres(vec2 q) { return texture2D(uFibre, q * ${f(1 / FIBRE_TILE)}).rgb; }
@@ -91,7 +91,7 @@ const BED_SHADE = `
     .map((s) => `{ float d = length(p - vec2(${f(s.x)}, ${f(s.y)})); dots = max(dots, 1. - smoothstep(.0032, .0044, d)); wear = max(wear, 1. - smoothstep(.004, .034, d)); }`)
     .join("\n  ")}
   // Where the pack is set and the white is placed, the nap has been polished.
-  wear = max(wear, .35 * (1. - smoothstep(.0, .16, length((p - vec2(${f(SPOTS.pink.x + 0.12)}, 0.)) * vec2(1., .9)))));
+  wear = max(wear, .35 * (1. - smoothstep(.0, .16, length((p - vec2(${f((SPOTS.pink ?? SPOTS.foot).x + 0.12)}, 0.)) * vec2(1., .9)))));
   wear = max(wear, .3 * (1. - smoothstep(.05, .3, length(q + vec2(.1, 0.)))));
   base = mix(base, base * 1.14 + .004, wear * .6);
   // What play has left: skids and runs polish the nap, dust dulls it, and chalk
@@ -177,7 +177,7 @@ const LEATHER_SHADE = `
 const quarter = (sx, sy) => (sx > 0 ? (sy > 0 ? 0 : 3) : sy > 0 ? 1 : 2);
 
 /** Cloth bed: a rectangle with the six holes cut out of its edge. */
-function bedGeometry() {
+export function bedGeometry() {
   const X = HL + EDGE;
   const Y = HW + EDGE;
   const pts = [];
@@ -296,7 +296,7 @@ function nosePath(ax, ay, bx, by, ox, oy, ja, jb) {
 }
 
 /** Average the normals of faces that meet at less than `limit` radians. */
-function soften(g, limit = 0.75) {
+export function soften(g, limit = 0.75) {
   g = g.index ? g.toNonIndexed() : g;
   const p = g.attributes.position;
   const n = p.count;
@@ -336,7 +336,7 @@ function soften(g, limit = 0.75) {
 }
 
 /** Join parts that share a material, so the whole table is a dozen draws. */
-function join(list) {
+export function join(list) {
   const parts = list.map((g) => (g.index ? g.toNonIndexed() : g));
   const count = parts.reduce((s, g) => s + g.attributes.position.count, 0);
   const out = new THREE.BufferGeometry();
@@ -353,7 +353,7 @@ function join(list) {
   return out;
 }
 
-const extrude = (shape, depth, z, bevel, segments = 4) => {
+export const extrude = (shape, depth, z, bevel, segments = 4) => {
   const g = new THREE.ExtrudeGeometry(shape, {
     depth: depth - 2 * bevel,
     bevelEnabled: bevel > 0,
