@@ -185,7 +185,7 @@ output{font-family:var(--cond);font-weight:700;font-variant-numeric:tabular-nums
 .chip b{position:absolute;inset:22%;border-radius:50%;background:#f2eddf;color:#111;display:grid;place-items:center;font:800 .42em/1 var(--cond)}
 .run em{font:600 13px/1 "Open Sans",system-ui,sans-serif;font-style:normal;color:#c6cedb}
 [data-game=pool] .run span{gap:3px;padding:0}
-#name8{position:fixed;top:var(--t);left:50%;transform:translateX(-50%);z-index:5;display:grid;justify-items:center;gap:6px}
+#name8{position:fixed;top:var(--t);left:50%;transform:translateX(-50%);z-index:7;display:grid;justify-items:center;gap:6px}
 #n8-now{display:flex;align-items:center;gap:10px;min-height:46px;padding:4px 14px;border-radius:8px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line),0 0 0 1px rgba(0,0,0,.5),0 6px 18px rgba(0,0,0,.45);font:700 19px/1.1 var(--cond);white-space:nowrap}
 #n8-now.fixed{box-shadow:inset 0 0 0 2px var(--gold),0 6px 18px rgba(0,0,0,.45)}
 #n8-now span{display:flex;align-items:center;gap:8px}
@@ -438,6 +438,7 @@ aside canvas{width:100%;height:100%;display:block}
   .screen{gap:14px}
   .tiles{grid-auto-flow:row;grid-template-columns:1fr 1fr;grid-auto-rows:minmax(0,1fr);grid-auto-columns:auto;gap:11px}
   .tile .pic{background-position:50% 22%}
+  .tiles:has(#m-resume[hidden]) :is(#m-pool,#m-snooker){grid-column:1/-1}
   .what b{font-size:clamp(16px,11.200cqw,30px);white-space:nowrap}.what::before{margin-bottom:5px}.tick{bottom:auto;top:9px;right:42px}.what small{min-height:0;margin-top:6px;padding-top:6px;font-size:14px}
   .tile[aria-checked=true]{transform:scale(1.02)}
   .setup{flex-direction:column;align-items:stretch;gap:12px}.gos{margin:0;flex-wrap:wrap}.gos button{flex:1 1 auto;padding:6px 10px!important;min-height:50px}.field{flex:1;width:auto}.setup .seg button{flex:1 1 auto;min-height:42px}
@@ -482,3 +483,6 @@ aside canvas{width:100%;height:100%;display:block}
 @media (max-width:600px){#board{font-size:14px}.who{font-size:13px}.side,.side.right{gap:4px}.on{width:16px;height:16px}.turn{border-width:5px;border-right-width:9px}.right .turn{border-left-width:9px}.frames{min-width:0;padding:0 5px;gap:4px}.pts{min-width:36px;padding:0 4px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 .leaving #menu{opacity:0;transition:opacity .16s}
+@media (max-width:480px){[data-game=pool] .run .chip{width:10.500px;height:10.500px}[data-game=pool] .run span{gap:2px}[data-game=pool] .run em{font-size:12px}}
+/* A match to go back to makes three buttons where there are two. */
+@media (max-width:900px) and (orientation:landscape){.gos:has(#m-rejoin:not([hidden])){gap:6px;flex:0 1 auto;min-width:0}.gos:has(#m-rejoin:not([hidden])) button{font-size:16px!important;padding:4px 10px!important;letter-spacing:.02em;gap:6px}.gos:has(#m-rejoin:not([hidden])) #m-start::after{display:none}#m-rejoin{display:block!important;min-width:0;overflow:hidden;text-overflow:ellipsis}#m-rejoin[hidden]{display:none!important}}

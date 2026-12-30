@@ -2,8 +2,17 @@
 
 **Play it: https://nwt69y29vh-wq.github.io/baulk-line-snooker/**
 
-A 3D snooker game for phones and desktop browsers. Plain HTML, CSS and
+Snooker and 8-ball pool in 3D, for phones and desktop browsers. Plain HTML, CSS and
 JavaScript modules, with Three.js for drawing. There is no build step.
+
+## Two games
+
+The main menu has snooker, and a card that leads to 8-ball pool; from there
+another leads back. Both share the physics, the players, the hall and the menus.
+8-ball is played by the world rules on a nine-foot table: named pockets, ball in
+hand, and a shot clock of 30 seconds (Settings, Play). `js/which.js` decides
+which game it is when the page loads, and every measurement in `js/config.js`
+follows from that, so changing games loads the page again.
 
 ## Run it
 
@@ -28,7 +37,8 @@ works offline.
 
 Main menu, Online. One of you creates a match and sends the six-character code
 (or the link that goes with it); the other joins with it. Nothing to install
-and no account.
+and no account. Codes for 8-ball begin with an 8, so the other phone goes over to
+that table by itself.
 
 There is no server of our own behind this: a page on GitHub Pages cannot have
 one. The two phones pass each other small sealed notes through free public MQTT
@@ -57,22 +67,28 @@ opens straight from disk. (Online play needs the web version.)
 
 Needs Node 18 or later, nothing to install.
 
-    npm test                             physics, key shots and rules
+    npm test                             physics, key shots, both sets of rules
     node tests/match.js pro 3 1          whole frames, computer v computer
                                          (level, frames, seed)
+    node tests/match8.js pro 3 1         the same at 8-ball
 
 `match.js` checks after every stroke that the balls, the scores and the rules
 still agree with each other.
 
 ## Where things are
 
+    js/which.js             snooker or 8-ball
     js/config.js            every dimension and physical constant
     js/physics/engine.js    ball motion, collisions, cushions, pockets
     js/physics/geometry.js  cushion and pocket shapes
     js/physics/cue.js       what the cue can reach, and forced elevation
     js/physics/rack.js      racking, re-spotting, touching balls
     js/rules.js             rules of the frame; knows nothing about graphics
+    js/rules8.js            the same for 8-ball
     js/ai.js                the computer player
+    js/ai8.js               what it does differently at 8-ball
+    js/pool.js              ball in hand, called pockets, practice tables
+    js/replay.js            the instant replay
     js/predict.js           the aiming guide, run on the same physics
     js/game.js              turns, modes, saved matches
     js/stroke.js            the timing of a cue action
@@ -82,6 +98,7 @@ still agree with each other.
     js/net/link.js          the line between them: sealed, numbered, sent again
     js/net/mqtt.js          a small client for the relays
     js/ui.js, js/input.js   controls and scoreboard
+    js/ui8.js               shot clocks, balls left, naming a pocket
     js/options.js           the settings pages, with their previews
     js/audio.js             the mixer: five faders, and what the hall is doing
     js/acoustics.js         knocks at the table, worked out from the contact
@@ -89,10 +106,12 @@ still agree with each other.
     js/wear.js              chalk and polish that play leaves on the cloth
     js/render/scene.js      puts the picture together, draws only when needed
     js/render/table.js      cloth, wood, cushions, pockets, legs
+    js/render/table8.js     the pool table
     js/render/arms.js       the player's arms, sleeves and hands
     js/render/hands.js      the hand skeleton, and sleeves that bend
     js/render/hands-data.js the hand model and its joint angles (made by tools/)
     js/render/player.js     whoever is at the table, as the television sees them
+    js/render/company.js    the referee, and the player who sits and waits
     js/render/stance.js     where feet, hips, arms and eyes go for any shot
     js/render/walk.js       the way round the table, footprint by footprint
     js/render/hair.js       short hair: the cut, the comb and the strands
@@ -112,7 +131,9 @@ still agree with each other.
     js/render/guides.js     the lines that show where balls will go
     js/render/effects.js    chalk dust
     sw.js                   offline cache
-    img/                    the audience's pictures (made by tools/crowd)
+    img/                    the audience (made by tools/crowd), the skin of the
+                            faces (tools/player/face.py) and the photographs on
+                            the menu (tools/pictures)
     tools/pose-hands.mjs    poses the hand model; only needed to change a pose
     tools/crowd/            sculpts, lights and draws the spectators; only needed
                             to change them (python3 tools/crowd/sheet.py)
@@ -120,6 +141,10 @@ still agree with each other.
                             clothes. Needs numpy and the data folder of
                             MakeHuman (github.com/makehumancommunity/makehuman):
                             python3 -I tools/player/build.py <makehuman/data>
+    tools/player/face.py    winds MakeHuman's photographed skins round the head
+    tools/pictures/         take.mjs photographs the tables for the menu with a
+                            simulated lens, hall.py paints the backdrop, icons.mjs
+                            makes the Home Screen icons
     tools/sound/build.py    makes the applause, coughs and voices; only needed to
                             change them. Needs numpy, scipy, ffmpeg and the audio
                             folder of ESC-50 (github.com/karolpiczak/ESC-50)

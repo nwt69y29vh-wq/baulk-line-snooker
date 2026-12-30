@@ -57,9 +57,9 @@ export class Pool {
     const p = POCKETS[id];
     const { view } = this.ui;
     if (view.rig.view === "top") {
-      // From above: as it lies on the screen.
-      const [q, o] = [view.project(p.x, p.y), view.project(0, 0)];
-      const [dx, dy] = [q.x - o.x, q.y - o.y];
+      // From above, as it lies on the screen: the head of the table is on the
+      // right, or at the bottom if the phone is upright.
+      const [dx, dy] = view.rig.portrait ? [-p.y, -p.x] : [-p.x, p.y];
       const up = dy > 0 ? "bottom" : "top";
       const side = dx > 0 ? "right" : "left";
       if (p.type !== "middle") return `${up} ${side}`;

@@ -391,6 +391,7 @@ export class UI {
     this.note({ cue: "Behind the cue", top: "Overhead", free: "Free camera: drag to look around" }[rig.view]);
   }
   paintView() {
+    this.called(); // a pocket is named by how it is seen
     const i = VIEWS.indexOf(this.view.rig.view);
     $("hud").dataset.view = VIEWS[i];
     [...$("cam-dots").children].forEach((c, k) => c.setAttribute("class", k === i ? "now" : ""));
@@ -589,6 +590,7 @@ export class UI {
   }
   /** A question at the foot of the screen. @param {Array} acts  [label, what it does] */
   sheet(title, text, acts) {
+    this.hush();
     $("sheet-title").textContent = title;
     $("sheet-text").textContent = text;
     $("sheet-acts").replaceChildren(
