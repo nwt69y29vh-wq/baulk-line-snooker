@@ -10,6 +10,7 @@ import { bindInput } from "./input.js";
 import { loadSettings } from "./settings.js";
 
 const boot = document.getElementById("boot");
+const menu = document.getElementById("menu");
 
 /** @param {object[]|null} people  the crowd's pictures, unless they are late */
 function start(people) {
@@ -28,7 +29,7 @@ function start(people) {
   const ui = new UI(game, view, sound, settings);
   game.ui = ui;
   view.setQuality(settings.quality);
-  ui.photograph();
+  game.quit();
   if (!people) crowd.then((p) => view.meet(p));
   bindInput({ canvas, game, view, ui, sound });
   ui.refresh();
@@ -60,13 +61,16 @@ function start(people) {
     if (view.fit()) turned();
     // Real time, even on a slow phone: balls must never run in slow motion.
     const dt = Math.min(0.125, Math.max(0, raw / 1000));
-    if (rig.menu || game.state === "over") rig.spin = Math.sin(now * 0.00006) * 0.55;
+    if (game.state === "over") rig.spin = Math.sin(now * 0.00006) * 0.55;
     game.tick(dt);
-    const moving = first ? (rig.snap(), true) : rig.update(dt);
-    const lively = view.animate(dt);
-    if (moving || lively || view.dirty) {
-      view.render();
-      if (!first) view.watchFrame(raw);
+    // Nothing of the table shows behind the main menu, so nothing is drawn.
+    if (first || menu.hidden) {
+      const moving = first ? (rig.snap(), true) : rig.update(dt);
+      const lively = view.animate(dt);
+      if (moving || lively || view.dirty) {
+        view.render();
+        if (!first) view.watchFrame(raw);
+      }
     }
     if (first) {
       first = false;

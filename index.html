@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <title>Baulk Line Snooker</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#0a100d">
-<meta name="description" content="Snooker with real physics and the full rules.">
+<meta name="theme-color" content="#060b18">
+<meta name="description" content="Snooker and 8-ball pool with real physics and the full rules.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -16,6 +16,33 @@
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body class="in-menu">
+<!-- the badge, and every small drawing on the menus -->
+<svg class="defs" aria-hidden="true">
+  <defs>
+    <linearGradient id="g-gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fdf1c9"/><stop offset=".48" stop-color="#e3bf74"/><stop offset="1" stop-color="#a67a34"/></linearGradient>
+    <radialGradient id="g-ivory" cx=".37" cy=".3" r=".8"><stop offset="0" stop-color="#fffdf4"/><stop offset=".5" stop-color="#eee0b8"/><stop offset="1" stop-color="#a98748"/></radialGradient>
+    <radialGradient id="g-black" cx=".36" cy=".28" r=".85"><stop offset="0" stop-color="#7b8398"/><stop offset=".32" stop-color="#1c2230"/><stop offset="1" stop-color="#05070c"/></radialGradient>
+  </defs>
+  <symbol id="logo" viewBox="0 0 64 64">
+    <path d="M20 3h24l17 17v24L44 61H20L3 44V20z" fill="#0b1631" stroke="url(#g-gold)" stroke-width="4.200"/>
+    <path d="M22 9.500h20L54.500 22v20L42 54.500H22L9.500 42V22z" fill="none" stroke="url(#g-gold)" stroke-width="1" opacity=".5"/>
+    <g stroke="none" fill="url(#g-gold)"><path d="m15.600 13.400 1.800-1.800L49 48.800 46.600 51z"/><path d="m48.400 13.400-1.800-1.800L15 48.800l2.400 2.200z"/><path d="m24.500 48 3.200 4.600h-6.400zM39.500 48l3.200 4.600h-6.400z" opacity=".8"/></g>
+    <circle cx="32" cy="32.500" r="11.800" fill="#0b1631" stroke="none"/>
+  </symbol>
+  <symbol id="logo-white" viewBox="0 0 64 64"><circle cx="32" cy="32.500" r="10.400" fill="url(#g-ivory)" stroke="none"/></symbol>
+  <symbol id="logo-eight" viewBox="0 0 64 64"><g stroke="none"><circle cx="32" cy="32.500" r="10.400" fill="url(#g-black)"/><circle cx="32" cy="32.500" r="5.400" fill="#f3ecd8"/><path fill="#0a0d16" fill-rule="evenodd" d="M32 28.400c1.700 0 2.800.9 2.800 2.200 0 .8-.4 1.400-1.100 1.700.9.300 1.500 1 1.500 2 0 1.500-1.300 2.400-3.200 2.400s-3.200-.9-3.200-2.400c0-1 .6-1.700 1.500-2-.7-.3-1.100-.9-1.100-1.700 0-1.300 1.100-2.200 2.800-2.200Zm0 1.300c-.7 0-1.100.4-1.100 1s.4 1 1.100 1 1.100-.4 1.100-1-.4-1-1.100-1Zm0 3.200c-.8 0-1.300.5-1.300 1.200s.5 1.200 1.300 1.200 1.300-.5 1.300-1.200-.5-1.200-1.300-1.200Z"/></g></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.200"/><path d="M9.400 9.400a2.700 2.700 0 1 1 3.900 2.600c-.8.400-1.300 1-1.300 1.900v.300"/><circle cx="12" cy="17.200" r=".6" fill="currentColor"/></symbol>
+  <symbol id="i-set" viewBox="0 0 24 24"><path d="M3 8h9M18 8h3M3 16h3M12 16h9"/><circle cx="15" cy="8" r="2.700"/><circle cx="9" cy="16" r="2.700"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6.800V12l3.600 2.200"/></symbol>
+  <symbol id="i-cup" viewBox="0 0 24 24"><path d="M7.500 4h9v6a4.500 4.500 0 0 1-9 0zM7.500 6H4c0 3 1.500 4.800 4 5M16.500 6H20c0 3-1.500 4.800-4 5M12 14.500V18M8.500 20.500h7M10 18h4"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5.300 5.200 5.300 12.800 0 18M12 3c-5.300 5.200-5.300 12.800 0 18"/></symbol>
+  <symbol id="i-two" viewBox="0 0 24 24"><circle cx="9.200" cy="8.300" r="3.500"/><path d="M2.800 19.800c0-3.800 2.600-6 6.400-6s6.400 2.200 6.400 6M15.700 5.200a3.500 3.500 0 0 1 0 6.200M18 14.300c2 .8 3.200 2.700 3.200 5.500"/></symbol>
+  <symbol id="i-aim" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.300" fill="currentColor"/></symbol>
+  <symbol id="i-eight" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.300c1.600 0 2.600.9 2.600 2.200S13.600 11.700 12 11.700s-2.600-.9-2.600-2.200 1-2.200 2.600-2.200ZM12 11.700c1.900 0 3 1 3 2.500s-1.100 2.500-3 2.500-3-1-3-2.500 1.100-2.500 3-2.500Z"/></symbol>
+  <symbol id="i-pack" viewBox="0 0 24 24"><circle cx="12" cy="6.500" r="2.900"/><circle cx="8.700" cy="12" r="2.900"/><circle cx="15.300" cy="12" r="2.900"/><circle cx="5.400" cy="17.500" r="2.900"/><circle cx="12" cy="17.500" r="2.900"/><circle cx="18.600" cy="17.500" r="2.900"/></symbol>
+  <symbol id="i-tick" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke-width="1.200" opacity=".6"/><path d="m7.800 12.300 2.900 2.900 5.500-6" stroke-width="2.400"/></symbol>
+</svg>
+
 <canvas id="table" aria-label="Snooker table"></canvas>
 <canvas id="mix" width="2" height="2" aria-hidden="true"></canvas>
 <div id="lens"></div>
@@ -124,18 +151,21 @@
 <!-- =============================== menus =============================== -->
 <main id="menu" class="screen">
   <header class="top">
-    <h1><svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><path d="M30 5v38"/><path d="M30 12a12 12 0 0 0 0 24"/><circle cx="30" cy="24" r="4"/></svg><span>Baulk Line</span> <i>Snooker</i></h1>
-    <button id="m-help">How to play</button>
-    <button id="m-settings">Settings</button>
+    <h1><svg class="logo" aria-hidden="true"><use href="#logo"/><use href="#logo-white" data-only="snooker"/><use href="#logo-eight" data-only="pool"/></svg><span>Baulk Line</span><i></i><em data-pool="8-Ball">Snooker</em></h1>
+    <div class="dots" aria-hidden="true"><span></span></div>
+    <button id="m-help"><svg aria-hidden="true"><use href="#i-help"/></svg>How to play</button>
+    <button id="m-settings"><svg aria-hidden="true"><use href="#i-set"/></svg>Settings</button>
   </header>
   <div class="tiles">
-    <button class="tile" id="m-resume" hidden><canvas width="400" height="400"></canvas><b>Resume match</b><span id="m-saved"></span></button>
-    <div id="m-mode" role="radiogroup" aria-label="Game">
-      <button class="tile" data-v="ai" role="radio"><canvas width="400" height="400"></canvas><b>Versus computer</b><span>Club, League or Pro</span></button>
-      <button class="tile" data-v="online" role="radio"><canvas width="400" height="400"></canvas><b>Online</b><span>A friend, by code</span></button>
-      <button class="tile" data-v="two" role="radio"><canvas width="400" height="400"></canvas><b>Two players</b><span>Share one screen</span></button>
-      <button class="tile" data-v="practice" role="radio"><canvas width="400" height="400"></canvas><b>Practice</b><span>Set up any shot</span></button>
+    <button class="tile" id="m-resume" hidden><i class="pic"></i><svg class="kind"><use href="#i-clock"/></svg><span class="what"><b>Resume match</b><small id="m-saved"></small></span><svg class="tick"><use href="#i-tick"/></svg></button>
+    <div id="m-mode" role="radiogroup" aria-label="Kind of game">
+      <button class="tile" data-v="ai" role="radio"><i class="pic"></i><svg class="kind"><use href="#i-cup"/></svg><span class="what"><b>Versus computer</b><small>Club, League or Pro</small></span><svg class="tick"><use href="#i-tick"/></svg></button>
+      <button class="tile" data-v="online" role="radio"><i class="pic"></i><svg class="kind"><use href="#i-globe"/></svg><span class="what"><b>Online</b><small>A friend, by code</small></span><svg class="tick"><use href="#i-tick"/></svg></button>
+      <button class="tile" data-v="two" role="radio"><i class="pic"></i><svg class="kind"><use href="#i-two"/></svg><span class="what"><b>Two players</b><small>Share one screen</small></span><svg class="tick"><use href="#i-tick"/></svg></button>
+      <button class="tile" data-v="practice" role="radio"><i class="pic"></i><svg class="kind"><use href="#i-aim"/></svg><span class="what"><b>Practice</b><small>Set up any shot</small></span><svg class="tick"><use href="#i-tick"/></svg></button>
     </div>
+    <button class="tile" id="m-pool" data-only="snooker"><i class="pic"></i><svg class="kind"><use href="#i-eight"/></svg><span class="what"><b>8-Ball pool</b><small>Solids and stripes</small></span></button>
+    <button class="tile" id="m-snooker" data-only="pool"><i class="pic"></i><svg class="kind"><use href="#i-pack"/></svg><span class="what"><b>Snooker</b><small>Reds and colours</small></span></button>
   </div>
   <div class="setup">
     <div class="opts" data-for="ai">
@@ -148,11 +178,11 @@
     </div>
     <div class="opts" data-for="two">
       <label for="n1">Names</label>
-      <div class="pair"><input id="n1" maxlength="14" autocomplete="off" aria-label="First player"><input id="n2" maxlength="14" autocomplete="off" aria-label="Second player"></div>
+      <div class="pair"><span class="field"><input id="n1" maxlength="14" autocomplete="off" aria-label="First player"></span><span class="field"><input id="n2" maxlength="14" autocomplete="off" aria-label="Second player"></span></div>
     </div>
     <div class="opts" data-for="online">
       <label for="me">Your name</label>
-      <div class="pair"><input id="me" maxlength="14" autocomplete="off" enterkeyhint="done"></div>
+      <div class="pair"><span class="field"><input id="me" maxlength="14" autocomplete="off" enterkeyhint="done"></span></div>
     </div>
     <div class="opts" data-for="ai two online">
       <span id="l-frames">Best of</span>
@@ -248,7 +278,7 @@
   </div>
 </div>
 
-<div id="boot"><svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><path d="M30 5v38"/><path d="M30 12a12 12 0 0 0 0 24"/><circle cx="30" cy="24" r="4"/></svg><b>Baulk Line</b><span id="boot-msg">Setting up the table</span><i></i></div>
+<div id="boot"><svg class="logo" aria-hidden="true"><use href="#logo"/><use href="#logo-white" data-only="snooker"/><use href="#logo-eight" data-only="pool"/></svg><h1><span>Baulk Line</span><i></i><em data-pool="8-Ball">Snooker</em></h1><span id="boot-msg">Setting up the table</span><i class="load"></i></div>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

@@ -2,7 +2,7 @@
  * ui.js: scoreboard, thumb controls, menus and messages. Reads from the
  * game and calls its methods; holds no rules or physics of its own.
  */
-import { POOL } from "./which.js";
+import { POOL, switchTo } from "./which.js";
 import { COLOURS, hexOf, isRed, nameOf, strokeSpeed, valueOf } from "./config.js";
 import { PHASE } from "./rules.js";
 import { LAYOUTS } from "./game.js";
@@ -727,6 +727,20 @@ export class UI {
       this.leaveMenu();
       if (!this.game.resume()) this.toMenu();
     };
+    // The other table is measured differently from the ground up: load it anew.
+    for (const [id, game] of [["m-pool", "pool"], ["m-snooker", "snooker"]]) {
+      $(id).onclick = () => {
+        document.body.classList.add("leaving");
+        setTimeout(() => switchTo(game), 180);
+      };
+    }
+    $("menu").querySelector(".dots span").append(
+      ...(POOL ? [1, 2, 3, 4, 5, 6, 7, 8] : [1, ...COLOURS]).map((id) => {
+        const d = document.createElement("i");
+        d.style.setProperty("--c", hexOf(id));
+        return d;
+      })
+    );
     $("m-settings").onclick = () => this.showSettings();
     $("m-help").onclick = () => ($("help").hidden = false);
 
@@ -766,23 +780,6 @@ export class UI {
       this.pause(false);
     };
     paint();
-  }
-  /** Photograph the table for the menu. Called once, behind the loading page. */
-  photograph() {
-    const shots = {
-      ai: { layout: "full", eye: [0.3, -0.5, 0.34], at: [0.9, -0.06, -0.09], fov: 40, white: [0.7, -0.1] },
-      online: { layout: "colours", eye: [1.98, 0.86, 0.62], at: [0.5, -0.1, -0.12], fov: 40, white: [0.92, 0.24], extra: { 1: [0.62, -0.32], 2: [1.02, -0.5] } },
-      two: { layout: "full", eye: [-2.5, -1.75, 1.12], at: [-0.1, 0.05, -0.12], fov: 40, white: [-1.2, 0.12] },
-      practice: { layout: "black", eye: [0.92, 0.22, 0.38], at: [1.46, -0.42, -0.14], fov: 42, white: [1.3, -0.3], extra: { 21: [1.56, -0.62], 1: [1.42, -0.5] } },
-      resume: { layout: "colours", eye: [-1.62, 0.5, 0.36], at: [-1.0, 0.0, -0.12], fov: 42, white: [-1.2, 0.16] },
-    };
-    if (POOL) return this.game.quit();
-    for (const c of document.querySelectorAll(".tile canvas")) {
-      const s = shots[c.parentElement.dataset.v ?? "resume"];
-      this.game.arrange(s.layout, { 0: s.white, ...s.extra });
-      this.view.photograph(c, s);
-    }
-    this.game.quit();
   }
   leaveMenu() {
     document.activeElement?.blur?.();

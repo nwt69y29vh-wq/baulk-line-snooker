@@ -1,14 +1,14 @@
 {
   "name": "Baulk Line Snooker",
   "short_name": "Baulk Line",
-  "description": "Snooker with real physics and the full rules.",
+  "description": "Snooker and 8-ball pool with real physics and the full rules.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "fullscreen",
   "display_override": ["fullscreen", "standalone"],
   "orientation": "landscape",
-  "background_color": "#0a100d",
-  "theme_color": "#0a100d",
+  "background_color": "#060b18",
+  "theme_color": "#060b18",
   "categories": ["games", "sports"],
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },

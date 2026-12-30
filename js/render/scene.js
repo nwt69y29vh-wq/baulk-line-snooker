@@ -386,7 +386,7 @@ export class View {
     for (const [c] of kept) c.visible = !!c.isLight || c === p.group || c === p.stand;
     p.stand.visible = true;
     const [sky, iris] = [scene.background, r.toneMappingExposure];
-    scene.background = new THREE.Color(0x0a1512);
+    scene.background = new THREE.Color(0x0a1326);
     r.toneMappingExposure = 1.25;
     // Nothing shades them here.
     const rods = Array.from({ length: 8 }, (_, i) => i);
