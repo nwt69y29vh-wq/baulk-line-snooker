@@ -22,14 +22,13 @@ import data from "./player-data.js";
  * flick  how far the ends turn away from the head
  */
 export const STYLES = {
-  jet: { seed: 5, part: 0.004, long: 0.108, side: 0.05, rise: 0.03, wave: [0.5, 0.8], width: 0.0135, mess: 0.22, flick: 0.012 },
-  reid: { seed: 11, part: -0.012, long: 0.112, side: 0.047, rise: 0.027, wave: [0.45, 0.75], width: 0.0128, mess: 0.18, flick: 0.012 },
-  cass: { seed: 29, part: -0.016, long: 0.098, side: 0.045, rise: 0.032, wave: [1.0, 1.25], width: 0.0105, mess: 0.6, flick: 0.012 },
+  jet: { seed: 5, part: 0.004, long: 0.108, side: 0.05, rise: 0.03, wave: [0.5, 0.8], width: 0.0092, mess: 0.26, flick: 0.012 },
+  reid: { seed: 11, part: -0.012, long: 0.112, side: 0.047, rise: 0.027, wave: [0.45, 0.75], width: 0.0088, mess: 0.22, flick: 0.012 },
+  cass: { seed: 29, part: -0.016, long: 0.098, side: 0.045, rise: 0.032, wave: [0.95, 1.2], width: 0.0096, mess: 0.5, rings: 15, loose: 0.16, flick: 0.012 },
 };
 
-const RINGS = 12;
 /** Points across a lock: an arch, open underneath. */
-const ACROSS = 5;
+const ACROSS = 4;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const mix = (a, b, k) => a + (b - a) * k;
 const ramp = (v, a, b) => {
@@ -71,6 +70,7 @@ const made = new Map();
 function shapeOf(build) {
   if (made.has(build)) return made.get(build);
   const st = STYLES[build];
+  const RINGS = st.rings ?? 11; // points along a lock
   const { scalp, unit: U, others } = data;
   const p = Float32Array.from(unpack(scalp.p, Int16Array), (v) => v * U);
   const d = unpack(others[build].hair, Int8Array);
@@ -120,6 +120,10 @@ function shapeOf(build) {
     roots.push(q);
   }
 
+  // Over them all, single hairs that lie a little apart from the rest.
+  const loose = roots.length;
+  for (let i = 0; i < loose * (st.loose ?? 0.45); i++) roots.push(roots[Math.floor(loose * (0.25 + 0.75 * rnd()))].slice());
+
   const pos = [];
   const nor = [];
   const along = [];
@@ -127,7 +131,8 @@ function shapeOf(build) {
   const idx = [];
   /** Neighbours swing together: a slow wave over the head. */
   const drift = (q) => Math.sin(q[0] * 38 + st.seed) * 1.3 + Math.sin(q[1] * 46 + q[2] * 31 + st.seed * 2) * 1.1;
-  for (const root of roots) {
+  roots.forEach((root, id) => {
+    const stray = id >= loose;
     const q0 = onto(root);
     const Z = (q0[2] - c[2]) / r[2];
     const X = (q0[0] - c[0]) / r[0];
@@ -137,9 +142,9 @@ function shapeOf(build) {
     const len = mix(st.side, st.long, top) * (1 + (rnd() - 0.5) * st.mess * 1.2) * (1 + 0.1 * front * top);
     const [amp, freq] = [st.wave[0] * (0.75 + 0.5 * rnd()), st.wave[1] * (0.85 + 0.3 * rnd())];
     const phase = drift(root) + (rnd() - 0.5) * 6.283 * st.mess + (side > 0 ? 0 : Math.PI);
-    const lean = (rnd() - 0.5) * 1.1 * st.mess;
-    const high = st.rise * top * (0.75 + 0.5 * rnd()) + 0.003 + 0.006 * rnd();
-    const w0 = st.width * (0.8 + 0.4 * rnd()) * mix(0.8, 1.15, top);
+    const lean = (rnd() - 0.5) * (1.1 * st.mess + (stray ? 0.9 : 0));
+    const high = st.rise * top * (0.75 + 0.5 * rnd()) + 0.003 + 0.006 * rnd() + (stray ? 0.002 + 0.006 * rnd() : 0);
+    const w0 = stray ? 0.0011 + 0.0012 * rnd() : st.width * (0.8 + 0.4 * rnd()) * mix(0.8, 1.15, top);
     const shade = 0.86 + 0.28 * rnd();
     const turnUp = st.flick * (0.3 + 0.9 * rnd());
     const reach = rnd();
@@ -195,7 +200,7 @@ function shapeOf(build) {
         idx.push(a, a + ACROSS, a + 1, a + 1, a + ACROSS, a + 1 + ACROSS);
       }
     }
-  }
+  });
   const g = new THREE.BufferGeometry();
   const put = (name, list, size) => g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(list), size));
   put("position", pos, 3);
@@ -232,23 +237,29 @@ const SHADE = `
   if (uShow < .999 && hash(floor(gl_FragCoord.xy)) > uShow) discard;
   vec3 T = normalize(vWay.xyz);
   float x = vAlong.y, t = vAlong.x;
+  // From near by, a lock is a bundle of hairs: they part at its edges, and each
+  // ends where it likes.
+  float close = 1. - smoothstep(.06, .3, fwidth(x));
+  float hair1 = texture2D(uRelief, vec2(x * .2 + vAlong.w * 5.3, vAlong.z * .5)).z;
+  float hair2 = texture2D(uRelief, vec2(x * .47 + vAlong.w * 9.1, vAlong.z * .8)).z;
+  if (t > .56 + .62 * mix(.7, hair1, close) || abs(x) > .62 + .75 * mix(.6, hair2, close)) discard;
   // Strands run the length of a lock: a few thick ones, and fine ones in them.
   float s1 = texture2D(uRelief, vec2(x * .11 + vAlong.w * 7.1, vAlong.z * 1.1)).z;
   float s2 = texture2D(uRelief, vec2(x * .34 + vAlong.w * 3.7, vAlong.z * 1.5)).z;
-  float lines = clamp((s1 - .5) * 2.2 + (s2 - .5) * 1.8 + .5, 0., 1.);
+  float lines = clamp((s1 - .5) * 1.7 + (s2 - .5) * 1.5 + ((hair1 - .5) * 1.5 + (hair2 - .5) * 1.7) * close + .5, 0., 1.);
   vec3 A = normalize(cross(T, N));
-  float g = (texture2D(uRelief, vec2(x * .11 + vAlong.w * 7.1, vAlong.z * 1.1)).x - .5) + (texture2D(uRelief, vec2(x * .34 + vAlong.w * 3.7, vAlong.z * 1.5)).x - .5) * .8;
+  float g = (texture2D(uRelief, vec2(x * .11 + vAlong.w * 7.1, vAlong.z * 1.1)).x - .5) + (texture2D(uRelief, vec2(x * .34 + vAlong.w * 3.7, vAlong.z * 1.5)).x - .5) * .8 + ((hair1 - .5) + (hair2 - .5)) * .9 * close;
   vec3 n = normalize(N + A * g * 1.1);
   vec3 l = L * (pow(LAMP_Z / max(LAMP_Z - P.z, .7), 1.3) * 1.12);
   float m = length(l); l /= m;
   // Dark where it comes out of the others, and at its edges.
-  float deep = mix(.34, 1., vWay.w) * mix(.5, 1., smoothstep(0., .35, t)) * mix(1., .55, smoothstep(.6, 1., abs(x)) * (1. - smoothstep(.75, 1., t)));
+  float deep = mix(.42, 1., vWay.w) * mix(.62, 1., smoothstep(0., .35, t)) * mix(1., .55, smoothstep(.6, 1., abs(x)) * (1. - smoothstep(.75, 1., t)));
   float d = clamp(dot(n, l) * .66 + .34, 0., 1.);
   float tl = dot(T, l);
-  vec3 base = uHair * vAlong.w * mix(.42, 1.35, lines) * (1. + .15 * smoothstep(.5, 1., t));
+  vec3 base = uHair * vAlong.w * mix(.34, 1.4, lines) * (1. + .15 * smoothstep(.5, 1., t));
   col = base * deep * (m * d * (.7 + .3 * sqrt(max(0., 1. - tl * tl))) * LAMP * mix(.45, 1., SH) + indirect(n, L, .6) * 1.5 + .03);
   vec3 H = normalize(l + V);
-  float th = dot(T, H) + (s2 - .5) * .35;
+  float th = dot(T, H) + (s2 - .5) * .35 + (hair2 - .5) * .3 * close;
   float g1 = pow(max(0., 1. - pow(th - .05, 2.)), 70.), g2 = pow(max(0., 1. - pow(th + .1, 2.)), 14.);
   col += (vec3(.022) * g1 * lines + uHair * .42 * g2 * (.4 + lines)) * m * smoothstep(-.1, .7, dot(n, l)) * deep * LAMP * mix(.45, 1., SH);
   col += uHair * pow(1. - max(dot(N, V), 0.), 3.) * L.z * .14 * deep;`;

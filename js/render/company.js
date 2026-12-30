@@ -393,7 +393,7 @@ export class Company {
       const there = p.now ?? FRONT[i];
       const show = !!w && this.at[i] !== "hidden" && this.at[i] !== "table" && this._sees(w.camera, there.x, there.y);
       // Sitting still, a few times a second will do.
-      const busy = walk !== null || this.k[i] < 1;
+      const busy = walk !== null || this.k[i] < 1 || !!p.act;
       p.wait = (p.wait ?? 0) + dt;
       if (show && p.group.visible && !busy && p.wait < 0.1) continue;
       const drawn = p.update(p.wait, show ? { down: 0, pull: 0.05, show: 1, walk, sit: this.k[i], rising: false, watch: w.watch, far: true } : null);

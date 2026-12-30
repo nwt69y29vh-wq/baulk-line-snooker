@@ -215,7 +215,7 @@ export class View {
       await pause();
     }
     const r = new Referee();
-    r.wear({ skin: "fair", shirt: "white", vest: "black", hair: "grey", hand: "right", build: "ref" });
+    r.wear({ skin: "fair", shirt: "white", vest: "black", hair: "grey", hand: "right", build: "club" });
     await r.dress();
     r.group.visible = false;
     company.judge(r);

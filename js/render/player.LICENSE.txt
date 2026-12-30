@@ -1,7 +1,8 @@
 The body of the player (js/render/player-data.js) is made from MakeHuman's base
 mesh, body targets, skeleton and weights: https://github.com/makehumancommunity/makehuman
 MakeHuman's assets are released under Creative Commons CC0 1.0 Universal; no
-credit is required. The clothes and hair were made for this game.
+credit is required. The skin of the faces (img/face-*.webp) is made from the skins
+that came with MakeHuman 1.1.1, likewise. The clothes and hair were made for this game.
 
 # Creative Commons CC0 1.0 Universal
 

@@ -1071,6 +1071,7 @@ export class Game {
     this.sync();
     this._audience(r, before);
     if (r.foul && !r.frameOver) this.view.company?.referee.foul();
+    this._feelings(r, before);
     this.ui.ruling(r, before);
     if (r.frameOver) return this._frameOver();
     if (r.respotBlack) {
@@ -1097,6 +1098,24 @@ export class Game {
       return;
     }
     this._later(r.continues ? 0.6 : 0.9, () => this.beginTurn(), true);
+  }
+
+  /** What it does to the two of them. */
+  _feelings(r) {
+    const { company } = this.view;
+    if (!company) return;
+    const [me, them] = [company.players[r.striker], company.players[1 - r.striker]];
+    if (r.frameOver) {
+      const won = this.frame.winner === r.striker;
+      (won ? me : them)?.feel("nod", 0.5);
+      return (won ? them : me)?.feel("sink", 0.3);
+    }
+    const hard = this.story?.difficulty ?? 0;
+    if (r.foul) return me?.feel("sink", 0.35);
+    if (r.points || r.called) {
+      // Credit where it is due.
+      if (hard > 0.5 || (!POOL && this.frame.breakScore >= 50)) them?.feel("nod", 0.4);
+    } else if ((this.story?.nearest ?? 1) < 0.09) me?.feel("shake", 0.25);
   }
 
   _audience(r, before) {

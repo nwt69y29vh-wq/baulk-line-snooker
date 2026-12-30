@@ -213,6 +213,33 @@ function shapeOf(build, poses = PARTS.poses) {
   return g;
 }
 
+const FACES = {
+  young: new URL("../../img/face-young.webp", import.meta.url).href,
+  middle: new URL("../../img/face-middle.webp", import.meta.url).href,
+  old: new URL("../../img/face-old.webp", import.meta.url).href,
+};
+const faces = {};
+/** The skin of a head, by age. Even skin until the picture has come. */
+function faceOf(age) {
+  if (faces[age]) return faces[age];
+  const c = document.createElement("canvas");
+  c.width = c.height = 1;
+  const g = c.getContext("2d");
+  g.fillStyle = "rgb(180,180,180)"; // the average
+  g.fillRect(0, 0, 1, 1);
+  const t = (faces[age] = new THREE.Texture(c));
+  t.needsUpdate = true;
+  new THREE.ImageLoader().load(FACES[age], (img) => {
+    t.dispose();
+    t.image = img;
+    t.generateMipmaps = true;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.anisotropy = 4;
+    t.needsUpdate = true;
+  });
+  return t;
+}
+
 const outlines = {};
 /** Slice the trunk at the heights of GIRTH. */
 function outline(g) {
@@ -307,31 +334,39 @@ const BODY = `
     float near = 1. - smoothstep(.0004, .0022, fwidth(q.z) + fwidth(q.y));
     float face = smoothstep(.09, .13, q.x);
     float lips = clamp((1. - DATA.w) * 1.15, 0., 1.);
-    vec3 base = uSkin * (.94 + .12 * (t1.z - .5) + .05 * (t2.z - .5));
+    // A photograph of real skin, wound round the head (tools/player/face.py),
+    // as a ratio to its own average: it goes over any tone.
+    vec2 fp = vec2(.5 + atan(q.y, q.x - .035) / 4.4, (q.z - 1.5) / .36);
+    float pic = smoothstep(.01, .08, fp.y) * smoothstep(.0, .04, fp.x) * smoothstep(1., .96, fp.x);
+    vec3 ph = texture2D(uFace, fp).rgb;
+    vec2 pore = vec2(texture2D(uFace, fp + vec2(.0011, 0.)).g, texture2D(uFace, fp + vec2(0., .0018)).g) - ph.g;
+    ph *= ph * 2.;
+    ph = pow(ph, vec3(1. + .35 * uBold)); // under a tan it shows less
+    vec3 base = uSkin * mix(vec3(1.), ph, pic) * (.97 + .07 * (t1.z - .5) + .05 * (t2.z - .5));
     // Blood nearer the surface: cheeks, nose, ears; cooler round the eyes.
     float warm = exp(-pow(length((vec3(q.x, side, q.z) - vec3(.128, .05, 1.628)) / vec3(.05, .026, .024)), 2.)) * .8;
     warm += exp(-pow(length((q - vec3(.17, 0., 1.637)) / vec3(.022, .018, .018)), 2.));
     warm += smoothstep(.079, .088, side) * .7 * step(q.x, .08);
     warm *= .7 + .6 * t1.z;
-    base = mix(base, base * vec3(1.08, .8, .76), clamp(warm, 0., 1.) * .62);
+    base = mix(base, base * vec3(1.08, .8, .76), clamp(warm, 0., 1.) * mix(.62, .1, pic));
     float socket = exp(-pow(length((vec3(q.x, side, q.z) - vec3(.125, .031, 1.672)) / vec3(.03, .022, .011)), 2.));
-    base = mix(base, base * vec3(.84, .76, .78), socket * .25);
+    base = mix(base, base * vec3(.84, .76, .78), socket * .25 * (1. - pic));
     // A close shave still shows, dot by dot from near by.
     float jaw = (1. - smoothstep(1.604, 1.63, q.z)) * smoothstep(.05, .085, q.x) * smoothstep(1.535, 1.555, q.z) * (1. - lips);
     float lip2 = exp(-pow((q.z - 1.612) / .007, 2.)) * smoothstep(.13, .15, q.x) * (1. - smoothstep(.022, .032, side));
     float beard = max(jaw, lip2 * .8) * (1. - uBold);
     base = mix(base, base * vec3(.78, .8, .83), beard * (.42 + near * (smoothstep(.5, .72, t3.z) - .3) * .8));
     // Lips.
-    base = mix(base, base * vec3(.9, .6, .58), smoothstep(.12, .6, lips) * .7);
+    base = mix(base, base * vec3(.9, .6, .58), smoothstep(.12, .6, lips) * mix(.7, .22, pic));
     // Brows: short hairs that lie outward, thickest nearest the nose.
     float bx = clamp((side - .013) / .042, 0., 1.);
     float bz = mix(1.6965 + .0052 * sin(bx * 2.6) - .0045 * bx * bx, 1.6935 + .0088 * bx - .0098 * bx * bx * bx * bx, uBold);
-    float thick = mix(mix(.0047, .0016, bx * bx), mix(.0066, .0024, bx * bx * bx), uBold);
+    float thick = mix(mix(.0047, .0016, bx * bx) * (1. + .45 * uThin), mix(.0062, .0022, bx * bx * bx), uBold);
     vec2 strand = vec2((q.z - bz) * 620. - side * 210., side * 90. + q.z * 120.);
-    float hairs = texture2D(uRelief, strand * vec2(.11, .025)).z;
-    float brow = 1. - smoothstep(.35, 1.35, abs(q.z - bz) / thick + (hairs - .5) * 1.7 * near);
-    brow *= smoothstep(.0105, mix(.017, .0125, uBold), side) * (1. - smoothstep(.052, .061, side)) * face;
-    base = mix(base, uHair * mix(.55 + .7 * hairs, .22 + .25 * hairs, uBold), brow * mix(.82, .97, uBold));
+    float hairs = clamp((texture2D(uRelief, strand * vec2(.11, .025)).z - .5) * 1.8 + .5, 0., 1.);
+    float brow = 1. - smoothstep(.3, 1.4, abs(q.z - bz) / thick + (hairs - .5) * 1.9 * near + .55 * (1. - smoothstep(.012, .024, side)));
+    brow *= smoothstep(.0095, mix(.018, .0165, uBold), side) * (1. - smoothstep(.052, .061, side)) * face;
+    base = mix(base, uHair * mix(.55 + .7 * hairs, .22 + .25 * hairs, uBold), brow * mix(.82 - .22 * uThin, .9, uBold));
     // Lashes: a dark edge where the upper lid meets the eye.
     vec3 ball = vec3(${f([data.eye[0], data.eye[1], data.eye[2]])});
     float rim = length(vec3(q.x, side, q.z) - ball);
@@ -347,13 +382,13 @@ const BODY = `
     h *= 1. - .1 * uThin;
     // Long hair (locks.js): nothing of the skin may show between the locks.
     h = mix(h, smoothstep(.02, .16, DATA.z) * 1.2, uBold);
-    vec3 crop = uHair * (1. - .55 * uBold) * (.3 + .5 * st * s2 + .2 * s2);
+    vec3 crop = uHair * (1. - .2 * uBold) * (.3 + .5 * st * s2 + .2 * s2);
     h *= mix(.82, 1., uBold);
     base = mix(base, crop, h);
     // Pores, and fine lines across the brow and beside the eyes.
     vec3 A = normalize(cross(vec3(0., 0., 1.), N) + 1e-4), B = cross(N, A);
     float lines = sin(q.z * 900. + t1.z * 9. + side * 20.) * smoothstep(1.705, 1.72, q.z) * (1. - smoothstep(1.738, 1.75, q.z)) * (1. - smoothstep(.025, .045, side)) * face;
-    vec2 g = ((t2.xy - .5) * .1 + (t3.xy - .5) * .17 * near) * (1. - h) + vec2(0., lines * .07 * near);
+    vec2 g = ((t2.xy - .5) * .1 + (t3.xy - .5) * .17 * near + pore * 5.5 * pic * (.35 + .65 * near)) * (1. - h) + vec2(0., lines * .05 * near * (1. - uBold));
     g = mix(g, vec2((s2 - .5) * 1.1, 0.), h);
     vec3 n = rough(N, A, B, g * (1. - .4 * smoothstep(.3, .8, lips)));
     d = dot(n, l);
@@ -370,15 +405,16 @@ const BODY = `
     vec3 c = vec3(${f([data.eye[0], data.eye[1], data.eye[2]])});
     c.y *= sign(q.y);
     vec3 e = normalize(q - c);
-    float a = length(vec2(e.y - sign(q.y) * .03, e.z - uGaze));
-    float ang = atan(e.z - uGaze, e.y - sign(q.y) * .03);
+    float ey = e.y - sign(q.y) * .03 - uGlance;
+    float a = length(vec2(ey, e.z - uGaze));
+    float ang = atan(e.z - uGaze, ey);
     vec3 base = mix(vec3(.46, .4, .37), vec3(.6, .57, .55), smoothstep(.75, .4, a)) * (1. + .15 * uBold);
     // Iris: a dark ring outside, fibres toward the pupil.
     float fibre = .7 + .5 * texture2D(uRelief, vec2(ang * 1.6, a * 1.2)).z;
     vec3 iris = mix(vec3(.16, .12, .075), vec3(.05, .036, .024), smoothstep(.3, .45, a)) * fibre;
     // Dark brown, lighter below where the light comes through.
     iris = mix(iris, mix(vec3(.035, .018, .01), vec3(.2, .095, .045), smoothstep(.1, -.4, e.z - uGaze)) * fibre * smoothstep(.56, .42, a), uBold);
-    a -= .06 * uBold;
+    a -= .03 * uBold;
     base = mix(base, iris, 1. - smoothstep(.41, .47, a));
     base = mix(base, vec3(.006), 1. - smoothstep(.17, .21, a));
     // The lid throws a shadow on the top of the eye.
@@ -403,12 +439,12 @@ const BODY = `
     float x1 = (c1.z - .5) * 3.4, x2 = (c2.z - .5) * 3.4;
     float r1 = sqrt(x1 * x1 + .5), r2 = sqrt(x2 * x2 + .6);
     float crook = exp(-pow((side - .37) / .07, 2.)) * arm;
-    vec2 g = -(c1.xy - .5) * x1 / r1 * .62 - (c2.xy - .5) * x2 / r2 * (.24 + .75 * crook);
+    vec2 g = -(c1.xy - .5) * x1 / r1 * mix(.62, 1.05, arm) - (c2.xy - .5) * x2 / r2 * (.24 + .3 * arm + .85 * crook);
     vec4 weave = texture2D(uRelief, uw * vec2(30., 24.));
     g += (weave.xy - .5) * .1;
     vec3 T = normalize(cross(vec3(0., 0., 1.), N) + 1e-4), B = cross(N, T);
     vec3 n = normalize(N + T * g.x + B * g.y);
-    vec3 base = uShirt * (.97 + .05 * (weave.w - .5) - .07 * exp(-r1 * 2.));
+    vec3 base = uShirt * (.97 + .05 * (weave.w - .5) - .07 * exp(-r1 * 2.) - arm * (.16 * exp(-abs(x1) * 3.2) + .1 * exp(-abs(x2) * 3.5) * (.5 + crook)));
     // The cuff: a double seam a hand's breadth from the wrist.
     float s = dot(el, ax) + ${len(sub(data.at.handL, data.at.foreL)).toFixed(4)};
     base *= 1. - arm * (.3 * exp(-pow((s - .056) / .0016, 2.)) + .1 * exp(-pow((s - .05) / .0011, 2.)));
@@ -542,8 +578,11 @@ export class Player {
     this.show = { value: 1 };
     this.low = { value: 1 };
     this.gaze = { value: 0.25 };
+    this.glance = { value: 0 }; // the eyes turn first, then the head
+    this.act = null; // a nod, a shake of the head: see feel()
     this.blink = { value: 0 };
     this.bold = { value: 0 }; // strong brows, big dark eyes, smooth skin
+    this.face = { value: faceOf("young") }; // the photographed skin
     this.thin = { value: 0 }; // how far the hair has gone back at the temples
     this.colours = { uSkin: { value: new THREE.Color() }, uHair: { value: new THREE.Color() }, uShirt: { value: new THREE.Color() }, uVest: { value: new THREE.Color() } };
     this.uBone = { value: Array.from({ length: COUNT * 3 }, () => new THREE.Vector4()) };
@@ -552,9 +591,9 @@ export class Player {
       rods: 1,
       data: true,
       pars: `${DETAIL}
-uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, uThin, uBold;\nuniform sampler2D uRelief;\nvarying vec3 vR;`,
+uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uGlance, uBlink, uThin, uBold;\nuniform sampler2D uRelief, uFace;\nvarying vec3 vR;`,
       shade: BODY,
-      uniforms: { ...this.colours, uShow: this.show, uLow: this.low, uGaze: this.gaze, uBlink: this.blink, uThin: this.thin, uBold: this.bold, uBone: this.uBone, uRelief: { value: reliefTexture() } },
+      uniforms: { ...this.colours, uShow: this.show, uLow: this.low, uGaze: this.gaze, uGlance: this.glance, uBlink: this.blink, uThin: this.thin, uBold: this.bold, uBone: this.uBone, uRelief: { value: reliefTexture() }, uFace: this.face },
       move: MOVE,
       side: THREE.DoubleSide,
     });
@@ -644,6 +683,7 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
       this._cut();
     }
     this.thin.value = this.build === "club" ? 1 : 0;
+    this.face.value = faceOf({ club: "old", league: "young", deep: "young" }[this.build] ?? "middle");
     this.bold.value = STYLES[this.build] ? 1 : 0;
     this.natural = o.hand === "left" ? -1 : 1;
     this._hand(this.natural);
@@ -1412,7 +1452,7 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
       return was;
     }
     const { st } = this;
-    this.clock = (this.clock ?? 0) + dt;
+    this.clock = (this.clock ?? Math.random() * 60) + dt; // nobody in step with anybody
     const walking = w.walk != null && this.route && w.walk < this.route.time;
     const base = walking ? this.route.pose(w.walk) : st.up;
     const chalk = w.chalk ?? 0;
@@ -1433,10 +1473,21 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
       yaw = clamp(Math.atan2(Math.sin(a), Math.cos(a)), -0.95, 0.95) * (1 - 0.6 * chalk);
       nod = clamp(Math.atan2(0.75, d) - 0.3, -0.1, 0.45);
     }
+    // Now and then the eyes wander off for a moment.
+    this.idle = (this.idle ?? 4 + Math.random() * 5) - dt;
+    if (this.idle < -1.6) this.idle = 5 + Math.random() * 8;
+    else if (this.idle < 0 && w.watch && !walking && w.down < 0.05) {
+      this.aside_ ??= [(Math.random() < 0.5 ? -1 : 1) * (0.25 + 0.35 * Math.random()), -0.1 + 0.2 * Math.random()];
+      yaw = clamp(yaw + this.aside_[0], -0.95, 0.95);
+      nod += this.aside_[1];
+    } else this.aside_ = null;
     const now = (this.look ??= [0, 0.1]);
     const f = 1 - Math.exp(-dt * 3.2);
     now[0] += (yaw - now[0]) * f;
     now[1] += (nod - now[1]) * f;
+    this.glance.value += (clamp((yaw - now[0]) * 0.8, -0.34, 0.34) - this.glance.value) * (1 - Math.exp(-dt * 14));
+    const felt = this._feeling(dt);
+    if (felt[0] || felt[1]) busy = true;
     this._blink(dt);
     if (!busy && this.blink.value === this.shut) return false;
     this.shut = this.blink.value;
@@ -1449,9 +1500,9 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     const still = 1 - (base.going ?? 0);
     const up = {
       ...base,
-      hips: add(base.hips, [0, 0.007 * Math.sin(t * 0.7) * still, 0]),
+      hips: add(base.hips, [0, (0.007 * Math.sin(t * 0.7) + 0.012 * Math.sin(t * 0.23) ** 3) * still, 0]),
       back: [base.back[0] + now[0] * 0.25, base.back[1] + 0.008 * Math.sin(t * 1.6) * still, base.back[2] - 0.012 * Math.sin(t * 0.7) * still],
-      look: [face + now[0], 1.45 - now[1], 0],
+      look: [face + now[0] + felt[0], 1.45 - now[1] - felt[1], 0],
     };
     const sit = w.sit ?? 0;
     up.sit = sit;
@@ -1497,6 +1548,28 @@ uniform vec3 uSkin, uHair, uShirt, uVest;\nuniform float uShow, uGaze, uBlink, u
     }
     this._shadows(pose, left, right);
     return true;
+  }
+
+  /**
+   * A small thing somebody does with their head: "nod" (well played), "shake"
+   * (that should have gone in), "sink" (a foul, or the frame has gone).
+   */
+  feel(kind, late = 0) {
+    this.act = { kind, t: -late };
+  }
+  /** How far that has the head turned and bowed just now. */
+  _feeling(dt) {
+    const a = this.act;
+    if (!a) return [0, 0];
+    a.t += dt;
+    const long = { nod: 1.15, shake: 1.7, sink: 2.4 }[a.kind];
+    if (a.t >= long) this.act = null;
+    if (a.t <= 0 || a.t >= long) return [0, 0];
+    const k = a.t / long;
+    const swell = Math.sin(Math.PI * k) ** 0.7;
+    if (a.kind === "nod") return [0, 0.15 * swell * Math.sin(2 * Math.PI * k * 1.5) ** 2];
+    if (a.kind === "shake") return [0.17 * swell * Math.sin(2 * Math.PI * k * 2.4), 0.13 * swell];
+    return [0.03 * swell, 0.34 * swell];
   }
 
   /** Eyes close for an eighth of a second, every few seconds. */
