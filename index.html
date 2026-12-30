@@ -87,6 +87,10 @@
     </button>
   </div>
 
+  <div id="name8" hidden>
+    <button id="n8-now" aria-expanded="false" aria-controls="n8-pick" aria-label="Called pocket"></button>
+    <div id="n8-pick" hidden><div id="n8-table"></div><button id="n8-safe" aria-pressed="false">Safety</button></div>
+  </div>
   <div id="nominate" role="radiogroup" aria-label="Choose your ball" hidden></div>
   <div id="drill" hidden>
     <button id="d-undo">Undo shot</button><button id="d-edit" aria-pressed="false">Move balls</button><button id="d-add" hidden>Add ball</button><button id="d-layout">Change layout</button>
@@ -193,7 +197,7 @@
       <button id="x-help">How to play</button>
       <button id="x-full" hidden>Full screen</button>
       <button id="x-rerack">Offer a re-rack</button>
-      <button id="x-concede">Concede frame</button>
+      <button id="x-concede" data-pool="Concede rack">Concede frame</button>
       <button id="x-quit">Leave match</button>
     </div>
     <section class="facts" id="pause-facts" aria-label="Frame so far"></section>
@@ -219,9 +223,17 @@
     <p><b>Spin</b>Put the tip anywhere inside the dashed circle. Below centre screws back, above follows through, left and right carry side. Raise the cue to swerve.</p>
     <p><b>Power</b>Set it, then press Strike. You can also press Aim, Spin or Power and slide your thumb in one movement.</p>
     <p><b>Look</b>Drag up or down to stand up or get down on the shot, and pinch to move closer. The camera button gives overhead and free views.</p>
-    <p><b>Order of play</b>Pot a red, then a colour, then a red. After the last red, take the colours from yellow to black.</p>
-    <p><b>Fouls</b>Four to seven points to the other player, who may play on, take a free ball if snookered, or ask you to play again.</p>
-    <p><b>Stalemate</b>If nobody can make progress, offer a re-rack from the pause menu. Scores are wiped and the same player breaks.</p>
+    <p data-only="snooker"><b>Order of play</b>Pot a red, then a colour, then a red. After the last red, take the colours from yellow to black.</p>
+    <p data-only="snooker"><b>Fouls</b>Four to seven points to the other player, who may play on, take a free ball if snookered, or ask you to play again.</p>
+    <p data-only="snooker"><b>Stalemate</b>If nobody can make progress, offer a re-rack from the pause menu. Scores are wiped and the same player breaks.</p>
+    <p data-only="pool"><b>The aim of it</b>One of you has the solids, 1 to 7, the other the stripes, 9 to 15. Clear yours, then put the 8 in the pocket you have named, and the rack is yours.</p>
+    <p data-only="pool"><b>The break</b>Place the white anywhere behind the head string and hit the pack. A ball has to go down, or four have to reach a cushion. If not, the other player may take the table as it is or have the balls racked again.</p>
+    <p data-only="pool"><b>Naming a pocket</b>The box at the top shows the ball and the pocket the game takes you to mean. To name another, tap a pocket on the table, or open the box. Only a ball that goes where you said keeps you at the table. Name Safety to play a ball in and give up your turn.</p>
+    <p data-only="pool"><b>Groups</b>The table stays open after the break. Whoever first makes a named ball has that group, and the other player the rest.</p>
+    <p data-only="pool"><b>Fouls</b>The white goes down, you hit the wrong ball first, nothing reaches a cushion or a pocket after the contact, a ball leaves the table, or time runs out. The other player then has the white in hand, anywhere on the table.</p>
+    <p data-only="pool"><b>Losing on the 8</b>The rack is lost if the 8 goes down early, on a foul or in another pocket than you named, or if it leaves the table. On the break it is only spotted again.</p>
+    <p data-only="pool"><b>Shot clock</b>Each shot has 30 seconds, shown beside both names. The last five are counted out. Settings, Play has other lengths.</p>
+    <p data-only="pool"><b>Stalemate</b>If nobody can make progress, offer a new rack from the pause menu. The same player breaks.</p>
     <p><b>Online</b>One of you makes a match and sends the code; the other joins with it. Each plays on their own phone. If one of you is cut off or closes the game, the match waits, and Online on the main menu leads back to it.</p>
     <p><b>Waiting</b>Hold a finger on the table to hurry slow balls along, and tap to skip the computer's walk to the table.</p>
     <p><b>Keyboard</b>Left and right aim, up and down set power, W A S D move the tip, Space strikes, C changes camera, Esc pauses.</p>

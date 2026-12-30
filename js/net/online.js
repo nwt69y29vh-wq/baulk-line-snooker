@@ -11,12 +11,14 @@
  */
 import { CAST, dress } from "../cast.js";
 import { BALL_COUNT } from "../config.js";
+import { GAME, POOL } from "../which.js";
 import { readShot } from "../rules.js";
-import { Link, canLink, newCode, readCode, CODE_LENGTH } from "./link.js";
+import { readShot8 } from "../rules8.js";
+import { Link, canLink, gameOf, newCode, readCode, CODE_LENGTH } from "./link.js";
 
-export { canLink, readCode, CODE_LENGTH };
+export { canLink, gameOf, readCode, CODE_LENGTH };
 /** Phones that would not agree about a stroke must not play each other. */
-const PROTOCOL = 1;
+const PROTOCOL = POOL ? 81 : 1;
 const KEPT = "baulkline.online.v1";
 const DAYS = 3;
 
@@ -39,7 +41,7 @@ const write = (s) => {
 /** A match that can be gone back to. */
 export const keptMatch = () => {
   const s = read();
-  return s?.state && s.them ? { name: s.them.name, scores: s.state.saved?.frame.scores ?? s.state.match.frames } : null;
+  return s?.state && s.them ? { name: s.them.name, game: s.game ?? "snooker", scores: s.state.saved?.frame.scores ?? s.state.match.frames } : null;
 };
 export const dropMatch = () => write(null);
 
@@ -93,7 +95,7 @@ export class Online {
   /** Back to a match that was going on. @returns false if there is none */
   rejoin() {
     const s = read();
-    if (!s?.state) return false;
+    if (!s?.state || (s.game ?? "snooker") !== GAME) return false;
     Object.assign(this, { side: s.side, code: s.code, them: s.them, state: s.state, log: s.log, used: 0 });
     this._link(s.memory);
     this._restore();
@@ -121,11 +123,12 @@ export class Online {
   }
   _news(s) {
     if (s === "full") return this.on.trouble("full");
+    this.near = s === "together";
     this.on.status(s, this.them?.name);
   }
 
   keep() {
-    if (this.link && this.state && !this.over) write({ at: Date.now(), side: this.side, code: this.code, them: this.them, state: this.state, log: this.log, memory: this.link.memory });
+    if (this.link && this.state && !this.over) write({ at: Date.now(), game: GAME, side: this.side, code: this.code, them: this.them, state: this.state, log: this.log, memory: this.link.memory });
   }
 
   /** Away from the table. @param {boolean} forGood  the match is not kept */
@@ -228,7 +231,7 @@ export class Online {
     const { state, frame, match } = game;
     const seat = mine ? match.seat : 1 - match.seat;
     // Given up while a stroke was under way: how that ended no longer matters.
-    if (frame.over && ["shot", "done", "choice", "rerack", "answer"].includes(m.t)) return true;
+    if (frame.over && ["shot", "done", "choice", "timeout", "rerack", "answer"].includes(m.t)) return true;
     switch (m.t) {
       case "frame":
         this.used++;
@@ -269,7 +272,12 @@ export class Online {
       case "choice":
         if (state !== (mine ? "decide" : "await")) return false;
         this.used++;
-        game.decided(m.c);
+        game.decided(m.c, m.balls);
+        return true;
+      case "timeout":
+        if (state !== (mine ? "aim" : "think") || m.n !== match.shots) return m.n < match.shots;
+        this.used++;
+        game.timeUp(false);
         return true;
       case "rerack":
         if (mine) return true;
@@ -292,6 +300,7 @@ export class Online {
     const { sim, frame } = game;
     game.lay(m.balls);
     if (m.on) frame.nominate(m.on);
+    if (POOL) frame.call = m.call ?? null;
     game.match.shots = m.n;
     const { touching, start, legal } = game.before(m);
     if (!done) {
@@ -300,7 +309,7 @@ export class Online {
       sim.strike(m.a, m.v, m.s, m.h, m.e);
       sim.run();
       const [ca, sa] = [Math.cos(m.a), Math.sin(m.a)];
-      const shot = readShot(sim.events, { touching, awayFrom: (id) => (start[id].x - start[0].x) * ca + (start[id].y - start[0].y) * sa <= 0, onIds: legal, jumped: sim.jumped });
+      const shot = POOL ? readShot8(sim.events, frame.before.frozen) : readShot(sim.events, { touching, awayFrom: (id) => (start[id].x - start[0].x) * ca + (start[id].y - start[0].y) * sa <= 0, onIds: legal, jumped: sim.jumped });
       // They have not been told yet.
       this.again = false;
       game.judge(shot, true);

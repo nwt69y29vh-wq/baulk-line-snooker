@@ -169,8 +169,8 @@ if (POOL)
   Object.assign(CUE, {
     M: 0.54, // 19 oz
     endMassRatio: 32, // a thicker shaft pushes the ball off line a little more
-    maxSpeed: 6.6, // enough for a break: the cue ball leaves at about 9 m/s
-    curve: 1.85, // and as fine as ever for soft shots
+    maxSpeed: 7.6, // enough for a break: the cue ball leaves at over 10 m/s
+    curve: 2, // and as fine as ever for soft shots
     length: 1.47,
     tipR: 0.0064,
   });

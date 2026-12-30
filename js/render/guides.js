@@ -10,7 +10,9 @@
  * swerve, throw and screw.
  */
 import * as THREE from "../../vendor/three.min.js";
+import { POOL } from "../which.js";
 import { BALL, TABLE, hexOf } from "../config.js";
+import { POCKETS } from "../physics/geometry.js";
 import { AFTER } from "../predict.js";
 
 const { R } = BALL;
@@ -208,7 +210,7 @@ function ghostMaterial() {
 /** Line colour for a ball: its own colour, lifted so it reads on green. */
 export function lineColour(id, target) {
   target.set(hexOf(id));
-  const lift = { 17: 0.5, 18: 0.3, 19: 0.32, 21: 0.6 }[id] ?? 0.04;
+  const lift = (POOL ? { 2: 0.5, 4: 0.5, 6: 0.25, 7: 0.25, 0: 0.65 }[id % 8] : { 17: 0.5, 18: 0.3, 19: 0.32, 21: 0.6 }[id]) ?? 0.04;
   return target.lerp(WHITE, lift);
 }
 const WHITE = new THREE.Color("#ffffff");
@@ -234,7 +236,11 @@ export class Guides {
     this.hand = ring(R * 1.45, R * 1.75, flat(0x8fc4ff, 0.9), 0.0016);
     // Shaded half-disc that marks where the cue ball may be placed.
     const s = new THREE.Shape();
-    s.absarc(0, 0, TABLE.dRadius, Math.PI / 2, Math.PI * 1.5, false);
+    if (POOL) {
+      // Behind the head string.
+      const [x, y] = [TABLE.baulkX + TABLE.HL, TABLE.HW];
+      s.setFromPoints([[0, -y], [0, y], [-x, y], [-x, -y]].map(([a, b]) => new THREE.Vector2(a, b)));
+    } else s.absarc(0, 0, TABLE.dRadius, Math.PI / 2, Math.PI * 1.5, false);
     this.dArea = new THREE.Mesh(new THREE.ShapeGeometry(s, 48), flat(0x9fd0ff, 0.13));
     this.dArea.position.set(TABLE.baulkX, 0, 0.0008);
     this.dArea.renderOrder = 2;
@@ -245,6 +251,14 @@ export class Guides {
     for (let i = 0; i < 4; i++) this.mark.add(new THREE.Mesh(new THREE.RingGeometry(R * 1.14, R * 1.34, 14, 1, (i * Math.PI) / 2 + 0.2, Math.PI / 2 - 0.4), arc));
     for (const m of this.mark.children) m.renderOrder = 3;
     this.mark.position.z = 0.0014;
+
+    // The pocket that has been named: a gold ring laid round it.
+    this.named = new THREE.Group();
+    const r = 0.0595;
+    this.named.add(ring(r + 0.004, r + 0.0125, flat(0xf0cf7a, 0.95), 0, 6), ring(r + 0.0125, r + 0.026, flat(0xf0cf7a, 0.22), 0, 6));
+    for (const m of this.named.children) m.material.depthTest = false;
+    this.named.visible = false;
+    this.group.add(this.named);
 
     this.lines = [this.white, this.object, this.after];
     this.group.add(...this.lines.map((l) => l.mesh), this.ghost, this.mark, this.hand, this.dArea);
@@ -296,6 +310,15 @@ export class Guides {
     }
     // And the white, as far as the next thing it meets.
     if (p.after) this.after.set(p.after);
+  }
+
+  /** @param {number|null} id  the pocket named, @param {boolean} fixed  by hand */
+  setCall(id, fixed = false) {
+    this.named.visible = id !== null;
+    if (id === null) return;
+    const p = POCKETS[id];
+    this.named.position.set(p.x, p.y, 0.046);
+    this.named.children[1].material.opacity = fixed ? 0.5 : 0.2;
   }
 
   setHand(ball, showD = true) {

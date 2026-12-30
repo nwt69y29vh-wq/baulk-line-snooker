@@ -1,8 +1,9 @@
 /**
  * input.js: touch, mouse and keyboard on the table itself.
  */
+import { POOL } from "./which.js";
 import { BALL, TABLE } from "./config.js";
-import { pocketAt } from "./physics/geometry.js";
+import { pocketAt, POCKETS } from "./physics/geometry.js";
 
 const TAP_PX = 9;
 const DEG = Math.PI / 180;
@@ -27,6 +28,18 @@ export function bindInput({ canvas, game, view, ui, sound }) {
       if (d < reach && (!best || d < best.d)) best = { id: b.id, d };
     }
     return best ? best.id : -1;
+  };
+
+  /** 8-ball: the pocket under a finger, or -1. */
+  const pocketNear = (x, y) => {
+    if (!POOL || !game.frame?.mustCall) return -1;
+    let best = { id: -1, d: 30 };
+    for (const q of POCKETS) {
+      const p = view.project(q.x, q.y);
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (p.front && d < best.d) best = { id: q.id, d };
+    }
+    return best.id;
   };
 
   window.addEventListener("pointerdown", () => game.hurry(), true);
@@ -138,7 +151,9 @@ export function bindInput({ canvas, game, view, ui, sound }) {
     const tapped = p && start && !mode && e.type === "pointerup" && performance.now() - start.t < 400;
     if (tapped && game.state === "aim" && !game.practice?.editing) {
       const id = ballAt(e.clientX, e.clientY, 22);
-      if (id > 0 && game.settings.tapAim) game.aimAt(game.sim.balls[id].x, game.sim.balls[id].y);
+      const pocket = pocketNear(e.clientX, e.clientY);
+      if (pocket >= 0) game.namePocket(pocket);
+      else if (id > 0 && game.settings.tapAim) game.aimAt(game.sim.balls[id].x, game.sim.balls[id].y);
       else if (rig.view === "top" && game.settings.tapAim) {
         const q = view.pick(e.clientX, e.clientY);
         if (q) game.aimAt(q.x, q.y);

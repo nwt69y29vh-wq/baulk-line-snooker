@@ -1,6 +1,8 @@
 /** settings.js: preferences and saved matches, kept in this browser only. */
+import { POOL } from "./which.js";
+
 const KEY = "baulkline.settings.v1";
-const MATCH = "baulkline.match.v1";
+const MATCH = POOL ? "baulkline.match8.v1" : "baulkline.match.v1";
 
 export const DEFAULTS = {
   /* aiming */
@@ -46,6 +48,7 @@ export const DEFAULTS = {
   /* game */
   miss: true,
   speed: "match",
+  clock: 30, // seconds a stroke, at 8-ball
   notes: true, // short reminders at the start of a turn
 
   /* picture */

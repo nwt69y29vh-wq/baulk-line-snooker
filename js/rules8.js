@@ -169,7 +169,7 @@ export class Rack {
       return;
     }
     if (!legal) {
-      result.notes.push(`Only ${shot.rails} ball${shot.rails === 1 ? "" : "s"} reached a cushion`);
+      result.notes.push(shot.rails ? `Only ${shot.rails} ball${shot.rails === 1 ? "" : "s"} reached a cushion` : "Nothing reached a cushion");
       this.player = other;
       result.choices = ["play", "rerackOwn", "rerackBack"];
       return;

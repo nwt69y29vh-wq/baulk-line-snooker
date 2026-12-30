@@ -273,6 +273,13 @@ export function landing(v, sr, seed = 1) {
   return settle(y, sr, new Float32Array(n));
 }
 
+/** The last seconds of the shot clock: a small dry tick, like a wood block. */
+export function tick(sr) {
+  const n = Math.ceil(0.07 * sr);
+  const y = modes(n, sr, pulse(n, sr, 0.0005, 0.0005), [[1180, 1, 0.009], [2050, 0.6, 0.006], [3300, 0.25, 0.003]], () => 0.5);
+  return level(Float32Array.from(y), 1);
+}
+
 /** Chalk turned on a leather tip: three or four short dry rubs. */
 export function chalking(sr, seed = 1) {
   const roll = dice(seed + 200);

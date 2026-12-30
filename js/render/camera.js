@@ -11,6 +11,7 @@
  * Behind the cue the camera is the player's head: it turns with the aim at
  * once, and only what is left of the last move is eased away.
  */
+import { POOL } from "../which.js";
 import * as THREE from "../../vendor/three.min.js";
 import { TABLE } from "../config.js";
 import { PIT } from "./arena.js";
@@ -25,6 +26,9 @@ const smooth = (k) => k * k * (3 - 2 * k);
 /** The main camera: lens, height above the horizon (radians), and how much of
  *  the picture to leave above the table and on each side of it. */
 const MAIN = { fov: 15.5, el: 0.39, sky: 0.14, side: 0.04, upright: { fov: 30, el: 0.78, sky: 0.2, side: 0.03 } };
+// The pool table is a good deal smaller. From a little further back the people
+// round it are in the picture too, and the balls still come out larger.
+if (POOL) Object.assign(MAIN, { fov: 18, el: 0.36, sky: 0.255 });
 
 /** How far each camera opens up: television sees the hall brighter than the
  *  player does. */

@@ -2,6 +2,7 @@
  * ui.js: scoreboard, thumb controls, menus and messages. Reads from the
  * game and calls its methods; holds no rules or physics of its own.
  */
+import { POOL } from "./which.js";
 import { COLOURS, hexOf, isRed, nameOf, strokeSpeed, valueOf } from "./config.js";
 import { PHASE } from "./rules.js";
 import { LAYOUTS } from "./game.js";
@@ -9,6 +10,7 @@ import { saveSettings, loadMatch } from "./settings.js";
 import { VIEWS } from "./render/camera.js";
 import { Options } from "./options.js";
 import { Lobby } from "./lobby.js";
+import { Pool, chip } from "./ui8.js";
 
 const $ = (id) => document.getElementById(id);
 const DEG = 180 / Math.PI;
@@ -84,6 +86,10 @@ export class UI {
     this._stack();
     this._panels();
     this._corner();
+    if (POOL) {
+      this.pool = new Pool(this);
+      for (const e of document.querySelectorAll("[data-pool]")) e.textContent = e.dataset.pool;
+    }
     this._menus();
     this._settings();
     this._practice();
@@ -316,7 +322,12 @@ export class UI {
     const f = game.frame;
     const rows = [];
     let last = "";
-    if (f) {
+    if (f && POOL) {
+      const s = this.pool.info();
+      $("info-title").textContent = s.title;
+      rows.push(...s.rows);
+      last = s.last;
+    } else if (f) {
       const [a, b] = f.scores;
       const lead = Math.abs(a - b);
       const behind = a === b ? null : a < b ? 0 : 1;
@@ -335,7 +346,7 @@ export class UI {
       if (l?.reasons) last = l.foul ? `Last shot: foul, ${l.penalty}. ${l.reasons.join(". ")}.` : `Last shot: ${l.points ? `${l.points} scored` : "no score"}.`;
     } else if (game.practice) {
       $("info-title").textContent = LAYOUTS[game.practice.layout];
-      rows.push(["Points this visit", game.practice.run], ["Best visit", game.practice.best]);
+      rows.push([POOL ? "Balls this visit" : "Points this visit", game.practice.run], ["Best visit", game.practice.best]);
     }
     const p = game.prediction;
     if (p?.hit) {
@@ -426,6 +437,7 @@ export class UI {
         const active = f.player === i && !f.over;
         el.classList.toggle("active", active);
         el.querySelector(".who").textContent = m.names[i];
+        if (POOL) continue;
         $("pts" + i).textContent = f.scores[i];
         paintOn(el.querySelector(".on"), f);
         this._run($("run" + i), active ? f : null);
@@ -436,19 +448,21 @@ export class UI {
       b.textContent = m.frames[1];
       a.className = m.frames[0] > m.frames[1] ? "ahead" : "";
       b.className = m.frames[1] > m.frames[0] ? "ahead" : "";
-      $("left").textContent = f.respottedBlack ? "Re-spotted black" : `${f.remaining} left`;
+      if (POOL) this.pool.board();
+      else $("left").textContent = f.respottedBlack ? "Re-spotted black" : `${f.remaining} left`;
     } else if (game.practice) {
       const el = side(0);
       el.classList.add("active");
       el.querySelector(".who").textContent = "This visit";
       el.querySelector(".on").className = "on";
       el.querySelector(".on").style.background = "none";
+      $("pts0").className = "pts";
       $("pts0").textContent = game.practice.run;
       $("run0").replaceChildren();
       $("left").textContent = `Best ${game.practice.best}`;
     }
     this.view.arena.score(
-      f ? { names: m.names, scores: f.scores, frames: m.frames, active: f.over ? -1 : f.player } : null
+      f ? { names: m.names, scores: POOL ? [0, 1].map((i) => (f.groups[i] ? 7 - f.scores[i] + (f.balls[8].onTable ? 1 : 0) : 8)) : f.scores, frames: m.frames, active: f.over ? -1 : f.player } : null
     ) && (this.view.dirty = true);
     this._nominations(f && mine && game.human && game.state === "aim" ? f : null);
     const p = game.practice;
@@ -518,6 +532,14 @@ export class UI {
     clearTimeout(this._callT);
     this._callT = setTimeout(() => el.classList.remove("show"), 2300);
   }
+  /** 8-ball: what is called, and the clocks. */
+  called() {
+    this.pool?.called();
+  }
+  clock() {
+    this.pool?.clock();
+  }
+
   /** Take a reminder away: it has done its work. */
   hush() {
     $("note").classList.remove("show");
@@ -538,6 +560,7 @@ export class UI {
   /** Announce the referee's decision. */
   ruling(r) {
     const { game } = this;
+    if (POOL) return this.pool.ruling(r);
     if (r.foul) {
       const who = midName(game.name(1 - r.striker));
       this.call(r.miss ? `Foul and a miss, ${r.penalty}` : `Foul, ${r.penalty}`, `${r.reasons.join(". ")}. ${r.penalty} to ${who}.${r.warning ? ` ${r.warning}.` : ""}`, true);
@@ -551,6 +574,7 @@ export class UI {
 
   askAfterFoul(r) {
     const { game } = this;
+    if (POOL) return this.pool.ask(r);
     const f = game.frame;
     const them = game.name(r.striker);
     const text = r.freeBall
@@ -603,9 +627,9 @@ export class UI {
     const { match, frame } = game;
     const who = match.names[winner];
     const verb = who === "You" ? "win" : "wins";
-    $("over-title").textContent = done && match.bestOf > 1 ? `${who} ${verb} the match` : `${who} ${verb} the frame`;
+    $("over-title").textContent = done && match.bestOf > 1 ? `${who} ${verb} the match` : `${who} ${verb} the ${POOL ? "rack" : "frame"}`;
     this.facts($("over-facts"), done && match.bestOf > 1);
-    $("over-next").textContent = done ? "Play again" : "Next frame";
+    $("over-next").textContent = done ? "Play again" : POOL ? "Next rack" : "Next frame";
     $("over-next").disabled = false;
     $("over-next").onclick = () => {
       if (match.online) return game.nextFrame();
@@ -634,18 +658,18 @@ export class UI {
     }
     const head = make("div", "", "vs");
     const score = make("b", "");
-    const [x, y] = whole ? match.frames : frame.scores;
+    const [x, y] = whole || POOL ? match.frames : frame.scores;
     score.append(make("span", x), make("i", ""), make("span", y));
     score.querySelectorAll("span").forEach((n) => (n.style.font = "inherit"));
     head.append(make("span", match.names[0]), score, make("span", match.names[1]));
     const t = match.tally ?? [];
     const of = (k) => [t[0]?.[k] ?? 0, t[1]?.[k] ?? 0];
     const rows = [
-      ...(match.bestOf > 1 && !whole ? [["Frames", match.frames]] : []),
-      ["Highest break", whole ? match.best : frame.highBreak],
-      ["Balls potted", of("potted")],
-      ["Scoring shots, %", [0, 1].map((i) => (t[i]?.shots ? Math.round((100 * t[i].scored) / t[i].shots) : 0))],
-      ["Points given away", of("given")],
+      ...(match.bestOf > 1 && !whole && !POOL ? [["Frames", match.frames]] : []),
+      [POOL ? "Longest run" : "Highest break", whole ? match.best : frame.highBreak],
+      [POOL ? "Balls pocketed" : "Balls potted", of("potted")],
+      [POOL ? "Shots made, %" : "Scoring shots, %", [0, 1].map((i) => (t[i]?.shots ? Math.round((100 * t[i].scored) / t[i].shots) : 0))],
+      [POOL ? "Fouls" : "Points given away", of("given")],
     ];
     el.replaceChildren(
       head,
@@ -752,6 +776,7 @@ export class UI {
       practice: { layout: "black", eye: [0.92, 0.22, 0.38], at: [1.46, -0.42, -0.14], fov: 42, white: [1.3, -0.3], extra: { 21: [1.56, -0.62], 1: [1.42, -0.5] } },
       resume: { layout: "colours", eye: [-1.62, 0.5, 0.36], at: [-1.0, 0.0, -0.12], fov: 42, white: [-1.2, 0.16] },
     };
+    if (POOL) return this.game.quit();
     for (const c of document.querySelectorAll(".tile canvas")) {
       const s = shots[c.parentElement.dataset.v ?? "resume"];
       this.game.arrange(s.layout, { 0: s.white, ...s.extra });

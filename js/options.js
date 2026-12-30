@@ -3,6 +3,7 @@
  * saved and takes effect at once. Aiming has a picture of the lines as they
  * will look, and Player a portrait.
  */
+import { POOL } from "./which.js";
 import { DEFAULTS, resetSettings } from "./settings.js";
 import { SKINS, SHIRTS } from "./render/arms.js";
 import { CAST } from "./cast.js";
@@ -42,9 +43,9 @@ const PAGES = [
       ["switch", "vibrate", "Vibration", "A tick as the tip meets the ball"],
       ["head", "Match"],
       ["seg", "speed", "Cloth", "Tour cloth is the fastest", [["club", "Club"], ["match", "Match"], ["tour", "Tour"]]],
-      ["switch", "miss", "Foul and a miss", "The balls may be put back after a miss"],
+      POOL ? ["seg", "clock", "Shot clock", "Seconds for each shot. Too late is a foul", [[0, "Off"], [30, "30"], [45, "45"], [60, "60"]]] : ["switch", "miss", "Foul and a miss", "The balls may be put back after a miss"],
       ["seg", "pace", "Computer's pace", "Touch the screen to skip ahead", [["full", "Unhurried"], ["normal", "Normal"], ["quick", "Quick"]]],
-      ["switch", "notes", "Reminders", "Free ball, touching ball, ball in hand"],
+      ["switch", "notes", "Reminders", POOL ? "Open table, ball in hand, on the 8" : "Free ball, touching ball, ball in hand"],
     ],
   },
   {
@@ -58,7 +59,7 @@ const PAGES = [
       ["switch", "closeups", "Close-ups", "See the computer's player get down on the shot"],
       ["switch", "players", "Players", "Somebody at the table in the TV pictures"],
       ["switch", "blur", "Soft background", "The hall out of focus in close-ups"],
-      ["switch", "intro", "Opening shot", "The camera flies in at the start of a frame"],
+      ["switch", "intro", "Opening shot", `The camera flies in at the start of a ${POOL ? "rack" : "frame"}`],
     ],
   },
   {

@@ -53,6 +53,9 @@ vec3 worsted(vec3 base, vec3 P, vec3 N, vec3 V, vec3 L, vec2 q, float SH, float 
   return col;
 }`;
 
+/* This file is read for snooker too, which has neither. */
+const FOOT = SPOTS.foot?.x ?? 0;
+const HEAD = SPOTS.head?.x ?? 0;
 const BED = `
   vec2 p = P.xy;
   float hole = mouth(p).x;
@@ -62,10 +65,10 @@ const BED = `
   ao *= mix(.5, 1., smoothstep(-.001, .022, hole));
   vec3 base = TINT;
   // The head string is not drawn on a pool table; the foot spot is.
-  float spot = length(p - vec2(${f(SPOTS.foot.x)}, 0.));
-  float head = length(p - vec2(${f(SPOTS.head.x)}, 0.));
+  float spot = length(p - vec2(${f(FOOT)}, 0.));
+  float head = length(p - vec2(${f(HEAD)}, 0.));
   // Where racks are broken the cloth has been burnished.
-  float wear = .5 * (1. - smoothstep(.0, .2, length((p - vec2(${f(SPOTS.foot.x + 0.1)}, 0.)) * vec2(1., .9))));
+  float wear = .5 * (1. - smoothstep(.0, .2, length((p - vec2(${f(FOOT + 0.1)}, 0.)) * vec2(1., .9))));
   wear = max(wear, .3 * (1. - smoothstep(.04, .3, head)));
   base = mix(base, base * 1.12 + .004, wear * .6);
   vec3 mk = texture2D(uMarks, p / vec2(${f(2 * SHEET.x)}, ${f(2 * SHEET.y)}) + .5).rgb * uMarked;

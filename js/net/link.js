@@ -8,6 +8,7 @@
  * is handed over once and in order, even if either phone was asleep, changed
  * networks or was restarted in between.
  */
+import { POOL } from "../which.js";
 import { Mqtt, plain, text } from "./mqtt.js";
 
 export const RELAYS = [
@@ -19,11 +20,14 @@ export const RELAYS = [
 /** Letters and figures that cannot be mistaken for one another. */
 const LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 export const CODE_LENGTH = 6;
+/** A new code. Those for 8-ball begin with an 8, and no others do, so that
+ *  the phone it is typed into knows which game to set up. */
 export const newCode = () => {
-  let s = "";
-  while (s.length < CODE_LENGTH) for (const b of crypto.getRandomValues(new Uint8Array(12))) if (b < 248 && s.length < CODE_LENGTH) s += LETTERS[b % 31];
+  let s = POOL ? "8" : "";
+  while (s.length < CODE_LENGTH) for (const b of crypto.getRandomValues(new Uint8Array(12))) if (b < 248 && s.length < CODE_LENGTH && (s || LETTERS[b % 31] !== "8")) s += LETTERS[b % 31];
   return s;
 };
+export const gameOf = (code) => (code[0] === "8" ? "pool" : "snooker");
 /** What somebody typed, as a code: likely slips put right. */
 export const readCode = (s) =>
   s

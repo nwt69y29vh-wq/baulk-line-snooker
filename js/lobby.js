@@ -3,7 +3,8 @@
  * line between them is.
  */
 import { CAST } from "./cast.js";
-import { Online, canLink, dropMatch, keptMatch, readCode, CODE_LENGTH } from "./net/online.js";
+import { Online, canLink, dropMatch, gameOf, keptMatch, readCode, CODE_LENGTH } from "./net/online.js";
+import { arrived, GAME, POOL, switchTo } from "./which.js";
 
 const $ = (id) => document.getElementById(id);
 /** A copy of the game that was opened from disk has no address to send. */
@@ -37,6 +38,8 @@ export class Lobby {
     // Sent here by a friend, or cut off in the middle of a match.
     this.asked = readCode(new URLSearchParams(location.search).get("join") ?? "");
     if (this.asked || keptMatch()) s.mode = "online";
+    // Sent over from the other game, to carry on with what was asked there.
+    this.then = arrived();
   }
 
   /** The buttons under the tiles. */
@@ -51,6 +54,11 @@ export class Lobby {
     if (on) $("m-start").textContent = kept ? "New match" : "Create a match";
     $("m-join").textContent = kept ? "Join" : "Join with a code";
     $("me").placeholder = CAST[this.ui.settings.who]?.name ?? "Name";
+    if (this.then) {
+      const { do: what, code } = this.then;
+      this.then = null;
+      setTimeout(() => (what === "rejoin" ? this.rejoin() : what === "join" && (this.join(code), this._enter(code))), 0);
+    }
     if (on && this.asked) {
       const c = this.asked;
       this.asked = "";
@@ -101,12 +109,19 @@ export class Lobby {
     $("lob-in").blur();
     this.net?.leave(true);
     dropMatch();
+    // The code says which game it is for.
+    if (gameOf(code) !== GAME) {
+      this._say(`This one is for ${POOL ? "snooker" : "8-ball"}. Setting up the table…`);
+      return switchTo(gameOf(code), { do: "join", code });
+    }
     this.ui.sound.unlock();
     this._begin();
     this.net.join(code);
     $("lob-go").disabled = true;
   }
   rejoin() {
+    const kept = keptMatch();
+    if (kept && kept.game !== GAME) return switchTo(kept.game, { do: "rejoin" });
     this.ui.sound.unlock();
     this._begin();
     this.ui.leaveMenu();
@@ -166,7 +181,7 @@ export class Lobby {
       this.paint();
       const { name } = this.net.them;
       if (game.state === "over") {
-        // The results stay up; there is just no next frame.
+        // The results stay up; there is just no next one.
         $("over-next").textContent = `${name} has left`;
         $("over-next").disabled = true;
         return;
@@ -183,7 +198,7 @@ export class Lobby {
   }
   _asked() {
     const { ui } = this;
-    ui.sheet(`${this.net.them.name} suggests a re-rack`, "The balls would be set up again, with no points on the board and the same player to break.", [
+    ui.sheet(`${this.net.them.name} suggests a re-rack`, `The balls would be set up again, ${POOL ? "" : "with no points on the board and "}the same player to break.`, [
       ["Agree", () => ui.game.answer(true)],
       ["Play on", () => ui.game.answer(false)],
     ]);
@@ -223,7 +238,7 @@ export class Lobby {
     return u.href.replace(/index\.html/, "");
   }
   _share() {
-    navigator.share({ title: "Baulk Line Snooker", text: `Play me at snooker. The code is ${spaced(this.code)}.`, ...(WEB && { url: this._link }) }).catch(() => {});
+    navigator.share({ title: "Baulk Line", text: `Play me at ${POOL ? "8-ball pool" : "snooker"}. The code is ${spaced(this.code)}.`, ...(WEB && { url: this._link }) }).catch(() => {});
   }
   _copy() {
     navigator.clipboard?.writeText(WEB ? this._link : this.code).then(

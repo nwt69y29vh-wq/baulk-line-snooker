@@ -167,6 +167,36 @@ output{font-family:var(--cond);font-weight:700;font-variant-numeric:tabular-nums
 .pip{width:12px;height:12px;border-radius:50%;margin-left:-3px;box-shadow:inset -2px -2px 3px rgba(0,0,0,.4),inset 1px 1px 2px rgba(255,255,255,.5)}
 .ball{box-shadow:inset -3px -4px 6px rgba(0,0,0,.45),inset 3px 3px 5px rgba(255,255,255,.45)}
 
+[data-game=snooker] [data-only=pool],[data-game=pool] [data-only=snooker]{display:none!important}
+/* 8-ball: the shot clocks stand where the points do at snooker. */
+[data-game=pool] .pts{position:relative;min-width:50px;background:#10192b;color:#8c98ab;transition:color .2s,background .2s;overflow:hidden}
+[data-game=pool] .solo .pts{background:#fff;color:#17150e}
+[data-game=pool] .pts.runs{background:#fff;color:#0c1322}
+[data-game=pool] .pts.runs::after{content:"";position:absolute;inset:auto 0 0 0;height:4px;background:#2f9a5d;transform-origin:left;transform:scaleX(var(--k))}
+[data-game=pool] .pts.late{background:var(--foul);color:#fff;animation:late 1s infinite}
+[data-game=pool] .pts.late::after{background:#fff}
+@keyframes late{50%{filter:brightness(1.25)}}
+.chip{position:relative;display:inline-block;width:13px;height:13px;border-radius:50%;background:var(--c);box-shadow:inset -2px -2px 3px rgba(0,0,0,.35),inset 1px 1px 2px rgba(255,255,255,.5);flex:none}
+.chip.stripe{background:linear-gradient(#ece6d6 24%,var(--c) 24% 76%,#ece6d6 76%)}
+.chip.down{background:none;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.22)}
+.chip b{position:absolute;inset:22%;border-radius:50%;background:#f2eddf;color:#111;display:grid;place-items:center;font:800 .42em/1 var(--cond)}
+.run em{font:600 13px/1 "Open Sans",system-ui,sans-serif;font-style:normal;color:#c6cedb}
+[data-game=pool] .run span{gap:3px;padding:0}
+#name8{position:fixed;top:var(--t);left:50%;transform:translateX(-50%);z-index:5;display:grid;justify-items:center;gap:6px}
+#n8-now{display:flex;align-items:center;gap:10px;min-height:46px;padding:4px 14px;border-radius:8px;background:var(--panel);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 0 0 1px rgba(0,0,0,.5),0 6px 18px rgba(0,0,0,.45);font:700 19px/1.1 var(--cond);white-space:nowrap}
+#n8-now.fixed{box-shadow:inset 0 0 0 2px var(--gold),0 6px 18px rgba(0,0,0,.45)}
+#n8-now span{display:flex;align-items:center;gap:8px}
+#n8-now span>i:not(.chip){font-style:normal;font-weight:500;color:var(--dim)}
+#n8-now .chip{width:28px;height:28px;font-size:28px}
+#n8-now .more{width:0;height:0;border:6px solid transparent;border-top:8px solid var(--dim);border-bottom:0}
+#n8-pick{display:flex;align-items:center;gap:20px;padding:18px 18px 18px 22px;border-radius:10px;background:var(--panel);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 14px 36px rgba(0,0,0,.6);animation:out .18s cubic-bezier(.2,.8,.2,1)}
+#n8-table{position:relative;width:188px;height:94px;border-radius:5px;background:radial-gradient(#1f7fbd,#125a8c);box-shadow:0 0 0 9px #3a2416,0 0 0 10px #6b4a30}
+#n8-table .chip{position:absolute;width:9px;height:9px;margin:-4.5px 0 0 -4.5px}
+#n8-table button{position:absolute;width:46px;height:46px;margin:-23px 0 0 -23px;border-radius:50%}
+#n8-table button::before{content:"";position:absolute;inset:11px;border-radius:50%;background:#05070c;box-shadow:0 0 0 2px #8a93a5}
+#n8-table button[aria-pressed=true]::before{background:var(--gold);box-shadow:0 0 0 3px #fff}
+#n8-safe{min-height:46px;padding:4px 16px;border-radius:7px;font:700 18px/1.1 var(--cond);background:var(--lift2)}
+#n8-safe[aria-pressed=true]{background:#fff;color:var(--ink)}
 #nominate,#drill{position:fixed;top:var(--t);left:50%;transform:translateX(-50%);display:flex;z-index:4;background:var(--panel);border-radius:8px;box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 0 0 1px rgba(0,0,0,.5),0 6px 18px rgba(0,0,0,.45)}
 #nominate{gap:9px;padding:7px 11px}
 #nominate button{width:36px;height:36px;border-radius:50%;position:relative}

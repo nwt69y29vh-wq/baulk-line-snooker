@@ -5,6 +5,7 @@
  * to be lit while the game is running.
  */
 import * as THREE from "../../vendor/three.min.js";
+import { POOL } from "../which.js";
 import { TABLE } from "../config.js";
 
 export const FLOOR = -TABLE.height;
@@ -13,9 +14,10 @@ export const PIT = { x: 4.75, y: 3.75, cut: 1.15 };
 export const BOARD = { h: 0.86, lift: 0.05 };
 /** The players' chairs: middle of the seat, and the way it faces. The first is
  *  yours. They stand where nobody plays a shot. */
+const [SX, SY] = POOL ? [-1.55, 2.25] : [-2.0, 2.72];
 export const SEATS = [
-  { x: -2.0, y: 2.72, way: -1.05 },
-  { x: -2.0, y: -2.72, way: 1.05 },
+  { x: SX, y: SY, way: -1.05 },
+  { x: SX, y: -SY, way: 1.05 },
 ];
 /** Height of the cushion over the floor, and where its front is. */
 export const SEAT = { height: 0.485, ahead: 0.37 };

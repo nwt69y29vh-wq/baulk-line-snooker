@@ -2,8 +2,14 @@
  * boards.js: pictures for the LED boards, the balcony ribbon and the big
  * screens. All of it is the game's own branding.
  */
+import { POOL } from "../which.js";
 import * as THREE from "../../vendor/three.min.js";
 
+const GAME = POOL ? "8-BALL POOL" : "SNOOKER";
+const SAID = POOL
+  ? { order: "CALL YOUR POCKET", big: "8", under: "SAVE IT FOR LAST", side: "ONE RACK AT A TIME" }
+  : { order: "BEST OF ORDER, PLEASE", big: "147", under: "THE MAXIMUM", side: "ONE FRAME AT A TIME" };
+const NAME = POOL ? "BAULK LINE 8-BALL" : "BAULK LINE SNOOKER";
 const FACE = '"Barlow Condensed", "Arial Narrow", sans-serif';
 const GOLD = "#f4cf4e";
 const PALE = "#eaf3f8";
@@ -100,12 +106,12 @@ export function boardTexture() {
   const mid = small + (H - small) / 2;
   badge(g, W / 2 - 384, mid, 38, SOFT);
   words(g, "BAULK LINE", W / 2 - 70, mid, 112, { weight: 800, ink: SOFT });
-  words(g, "SNOOKER", W / 2 + 392, mid, 74, { ink: GOLD, weight: 600, space: 0.1 });
-  for (const [x, t] of [[0.5, "BEST OF ORDER, PLEASE"], [0.27, "BAULK LINE SNOOKER"], [0.73, "BAULK LINE SNOOKER"]]) words(g, t, x * W, small / 2, 34, { weight: 600, space: 0.12, ink: x === 0.5 ? GOLD : "#8fa3b4" });
+  words(g, GAME, W / 2 + (POOL ? 420 : 392), mid, POOL ? 60 : 74, { ink: GOLD, weight: 600, space: 0.1 });
+  for (const [x, t] of [[0.5, SAID.order], [0.27, NAME], [0.73, NAME]]) words(g, t, x * W, small / 2, 34, { weight: 600, space: 0.12, ink: x === 0.5 ? GOLD : "#8fa3b4" });
   // The corners: the highest break there is.
   for (const x of [0, W]) {
-    words(g, "147", x, mid, 128, { ink: GOLD, weight: 800 });
-    words(g, "THE MAXIMUM", x, small / 2, 34, { weight: 600, space: 0.12, ink: "#8fa3b4" });
+    words(g, SAID.big, x, mid, POOL ? 150 : 128, { ink: GOLD, weight: 800 });
+    words(g, SAID.under, x, small / 2, 34, { weight: 600, space: 0.12, ink: "#8fa3b4" });
   }
 
   // Sides: quieter, more of it.
@@ -116,15 +122,15 @@ export function boardTexture() {
   const up = H + (H - small) / 2;
   const w = words(g, "BAULK LINE", W / 2 + 40, up, 104, { weight: 800, ink: SOFT });
   badge(g, W / 2 + 40 - w / 2 - 52, up, 36, SOFT);
-  for (const x of [0.17, 0.85]) words(g, "SNOOKER", W * x, up, 66, { ink: GOLD, weight: 600, space: 0.16 });
-  for (const x of [0.17, 0.5, 0.85]) words(g, "ONE FRAME AT A TIME", W * x, 2 * H - small / 2, 32, { weight: 600, space: 0.12, ink: "#c3d6e6" });
+  for (const x of [0.17, 0.85]) words(g, GAME, W * x, up, POOL ? 56 : 66, { ink: GOLD, weight: 600, space: 0.16 });
+  for (const x of [0.17, 0.5, 0.85]) words(g, SAID.side, W * x, 2 * H - small / 2, 32, { weight: 600, space: 0.12, ink: "#c3d6e6" });
 
   // The ribbon round the balcony.
   g.fillStyle = "#061330";
   g.fillRect(0, 2 * H, W, ribbon);
   for (let i = 0; i < 4; i++) {
     const x = (W * (i + 0.5)) / 4;
-    const l = words(g, "BAULK LINE SNOOKER", x, 2 * H + ribbon / 2, 38, { weight: 600, space: 0.1, ink: i % 2 ? "#8fd0ff" : PALE });
+    const l = words(g, NAME, x, 2 * H + ribbon / 2, 38, { weight: 600, space: 0.1, ink: i % 2 ? "#8fd0ff" : PALE });
     badge(g, x - l / 2 - 26, 2 * H + ribbon / 2, 15);
   }
   return texture(c);
@@ -155,7 +161,7 @@ export function paintScreen(t, s) {
   if (!s) {
     const l = words(g, "BAULK LINE", w / 2 + 84, h * 0.42, 208, { weight: 800 });
     badge(g, w / 2 + 84 - l / 2 - 74, h * 0.42, 92);
-    words(g, "SNOOKER", w / 2, h * 0.78, 84, { ink: GOLD, weight: 600, space: 0.42 });
+    words(g, GAME, w / 2, h * 0.78, 84, { ink: GOLD, weight: 600, space: POOL ? 0.24 : 0.42 });
   } else {
     [0, 1].forEach((i) => {
       const y = h * (i ? 0.72 : 0.3);

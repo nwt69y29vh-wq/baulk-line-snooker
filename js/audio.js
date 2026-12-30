@@ -6,7 +6,8 @@
  * fetched after the first touch. Between shots a hushed hall; while somebody is
  * at the table, next to nothing.
  */
-import { click, chalking, cushion, hall, landing, pocket, strike } from "./acoustics.js";
+import { POOL } from "./which.js";
+import { click, chalking, cushion, hall, landing, pocket, strike, tick } from "./acoustics.js";
 
 /** Speeds, in m/s, that each knock is made for; the nearest one is played. */
 const BALL_AT = [0.12, 0.4, 1, 2.2, 4.5];
@@ -128,6 +129,7 @@ export class Sound {
       jobs.push([`pocket${k}`, () => pocket(1.4 + k * 0.6, sr, false, k + 1)], [`full${k}`, () => pocket(1.4 + k * 0.6, sr, true, k + 4)]);
       jobs.push([`landing${k}`, () => landing(0.8 + 0.5 * k, sr, k + 1)]);
     }
+    if (POOL) jobs.push(["tick", () => tick(sr)]);
     jobs.push(["chalk0", () => chalking(sr, 1)], ["chalk1", () => chalking(sr, 2)]);
     let t = performance.now();
     for (const [name, make] of jobs) {
@@ -273,6 +275,11 @@ export class Sound {
   /** Chalk on the tip. */
   chalk(pan = 0) {
     this._near(`chalk${Math.floor(Math.random() * 2)}`, 0.022, pan, "cue");
+  }
+
+  /** One of the last five seconds, the final one a little higher. */
+  tick(left) {
+    this._near("tick", 0.09, 0, "balls", left === 1 ? 1.26 : 1);
   }
 
   /* -------------------------------------------------------- the table */
